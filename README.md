@@ -1,6 +1,6 @@
 # 3mm
 
-[![Current release](https://img.shields.io/github/v/release/ldobranov/3mm?include_prereleases&label=release)](https://github.com/ldobranov/3mm/releases)
+[![Latest stable release](https://img.shields.io/github/v/release/ldobranov/3mm?label=stable)](https://github.com/ldobranov/3mm/releases/latest)
 [![CI](https://github.com/ldobranov/3mm/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ldobranov/3mm/actions/workflows/ci.yml)
 
 3mm is a modular edge-control platform for Raspberry Pi and Linux devices. It
@@ -8,9 +8,17 @@ combines a central Core, a persistent device Agent, provisioning and reviewed
 applications through common capability contracts and SDKs. Builder, dashboards
 and other product features live in optional source packages/libraries.
 
-**Pilot release:** [Core 0.3.19](https://github.com/ldobranov/3mm/releases/tag/v0.3.19).
-On clean Debian 13 x86-64, the public release and the separately supplied Monitor
-0.8.4 ZIP were verified from Setup through the first live Coinbase quote.
+**Install:** [Latest stable Core release](https://github.com/ldobranov/3mm/releases/latest).
+The Standalone pilot uses one device on a trusted LAN and a separately supplied
+Monitor 0.8.4 ZIP. The installer does not install Monitor or grant it access.
+
+**Verified with [v0.3.21](https://github.com/ldobranov/3mm/releases/tag/v0.3.21):**
+a clean Debian 13 x86-64 install reached a fresh Coinbase BTC/USD quote through
+Setup, first login and **Devices → Extensions**, using only Coinbase and
+`monitor_configure`. The owner also updated a Raspberry Pi directly from 0.3.19
+with Monitor still working. On a separate x86-64 copy, rollback to 0.3.19
+preserved settings; Monitor resumed after [explicit reapproval](docs/INSTALLATION_GUIDE.md#if-monitor-loses-access-after-a-core-rollback).
+These are results for the tested versions, not a guarantee about the next release.
 The physical clean-install evidence below is for [0.3.12](docs/RELEASE_NOTES_0.3.12.md):
 Standalone on a 64-bit Raspberry Pi (`aarch64`) on a trusted LAN. Clean
 installation passed; the owner confirmed restart and access checks, restore on
@@ -21,7 +29,7 @@ allows Linux code to run; it is **not a sandbox**.
 
 ## Start here: one Raspberry Pi
 
-1. **Install:** Follow the [0.3.19 pilot walkthrough](docs/INSTALLATION_GUIDE.md#standalone-pilot-core-0319-to-a-monitor-quote).
+1. **Install:** Follow the [Standalone pilot walkthrough](docs/INSTALLATION_GUIDE.md#standalone-pilot-latest-stable-core-to-a-monitor-quote).
    Use a Debian 13–based system for the pilot: the Full profile requires Node.js 20 or newer.
    The default keeps your existing Ethernet or Wi-Fi connection; it does not
    start a setup access point.
@@ -29,7 +37,8 @@ allows Linux code to run; it is **not a sandbox**.
    select **Standalone** and **Keep the operating system's connection**, and
    enter your administrator username, email and password. After Setup finishes,
    open `http://<device-IP>/user/login` and sign in with that email and password.
-3. **Open your first application:** Get the separate Crypto Monitor 0.8.4 ZIP
+3. **Open your first application:** On **Devices**, choose **Extensions**.
+   A fresh installation intentionally has no sidebar menu. Get the separate Crypto Monitor 0.8.4 ZIP
    from the pilot organizer. It is not included in the Core release. Follow the
    [package check and approval steps](docs/INSTALLATION_GUIDE.md#install-monitor-and-check-the-first-quote)
    to display BTC/USD in the browser with only Coinbase and your `monitor_configure` permission.
@@ -350,8 +359,9 @@ Use `./tools/dev/agents.sh` to start two independent mock devices.
 
 ## Raspberry Pi
 
-For a clean Raspberry Pi OS/Debian installation, the normal Stable bootstrap is
-one command:
+For the Standalone pilot, use the [tagged stable installer](docs/INSTALLATION_GUIDE.md#standalone-pilot-latest-stable-core-to-a-monitor-quote).
+The one-command alternative uses the bootstrap from `main` to select a published
+stable **package**, not a build from the checkout:
 
 ```bash
 wget -qO- https://raw.githubusercontent.com/ldobranov/3mm/main/install.sh | sudo bash
@@ -433,14 +443,11 @@ recoverable VM snapshot/export, not an unsupported Hub backup/restore claim.
 Select **Stable** in `/system/updates` to review the current release. Pending
 relational checkpoints block encrypted backup/restore and are not repaired by
 an update; preserve evidence rather than repeating a failed operation blindly.
-For a reproducible manual full-profile update, select an exact published release:
-
-```bash
-wget -qO- https://raw.githubusercontent.com/ldobranov/3mm/v0.3.19/install.sh | sudo bash -s -- --tag v0.3.19
-```
-
-Update the Zero over SSH with the Node bootstrap command above and add
-`--tag v0.3.19` to select the same release. Crossing the 0.3.11 source-layout
+For a reproducible manual Full update, use the [stable installer block](docs/INSTALLATION_GUIDE.md#standalone-pilot-latest-stable-core-to-a-monitor-quote)
+and record its printed tag. To select the **same release** on the Zero, download
+the installer from that recorded tag and use `--profile node --tag` followed by
+the exact tag. Do not resolve “latest” again between paired devices.
+Crossing the 0.3.11 source-layout
 boundary requires the [console procedure](docs/INSTALLATION_GUIDE.md#one-time-upgrade-to-the-neutral-source-layout),
 not the old Node OTA validator. On compatible versions, use the reviewed remote
 Agent update control when its trust and target requirements are met. Provisioned
@@ -456,8 +463,7 @@ updated from Fleet instead of SSH. Unknown outcomes must be reviewed, not replay
 The new Node check reports the latest release and confirmed Hub OTA history;
 manual upgrades without that history remain unknown, not automatically up to date.
 
-Use `--tag` for a reproducible exact release, for example by appending
-`-s -- --tag v0.3.19` after `sudo bash`. The Raspberry host password is
+The Raspberry host password is
 requested only by `sudo` and is never a command argument or repository value.
 
 On a clean Full installation, create the administrator in Setup as described

@@ -5,16 +5,16 @@ It does not clone the repository or build the frontend on the device. Limited
 ARMv6 dependency compilation may be necessary; passwords are not written to
 command arguments.
 
-## Standalone pilot: Core 0.3.19 to a Monitor quote
+## Standalone pilot: latest stable Core to a Monitor quote
 
 For the pilot use Debian 13 (Trixie) with systemd, a working Internet connection and a trusted LAN.
 Use a local account that can run `sudo`. You need two items: the
-[public Core 0.3.19 release](https://github.com/ldobranov/3mm/releases/tag/v0.3.19)
+[latest stable Core release](https://github.com/ldobranov/3mm/releases/latest)
 and, separately, the Monitor ZIP from the pilot organizer. No checkout or build is needed.
 Do not use the Node profile for this walkthrough: it has no admin panel.
 
-The Full profile needs Node.js 20 or newer. Stock Ubuntu 24.04 supplies Node.js 18:
-the 0.3.19 installer stops at `runtime.node` before Setup there. Do not skip this check.
+The Full profile needs Node.js 20 or newer from the distribution; do not skip
+the installer's runtime check by substituting an older operating system.
 On a minimal Debian 13 image, first run the following **in a root shell** to install the
 tools used by the public installer from the distribution repositories:
 
@@ -23,12 +23,24 @@ tools used by the public installer from the distribution repositories:
 apt-get update && apt-get install -y ca-certificates wget sudo python3 dbus
 ```
 
-On the device, download the installer from the exact tag and run it only if the download succeeds:
+On the device, run this block in a directory you own. It looks up the latest
+published stable tag **once**, prints it, downloads the installer from that tag
+and requests the same package version. Keep the tag with your installation notes.
+If the lookup or download fails, the installer does not run.
 
 <!-- pilot-bootstrap -->
 ```bash
-wget -O install-3mm-0.3.19.sh https://raw.githubusercontent.com/ldobranov/3mm/v0.3.19/install.sh &&
-  sudo bash install-3mm-0.3.19.sh --tag v0.3.19
+release_tag=$(python3 -c '
+import json, re, sys, urllib.request
+with urllib.request.urlopen("https://api.github.com/repos/ldobranov/3mm/releases/latest", timeout=30) as response:
+    release = json.load(response)
+tag = release["tag_name"]
+if release["draft"] or release["prerelease"] or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+    sys.exit("No published stable Core release found")
+print(tag)') &&
+  printf 'Installing 3mm %s\n' "$release_tag" &&
+  wget -O "install-3mm-$release_tag.sh" "https://raw.githubusercontent.com/ldobranov/3mm/$release_tag/install.sh" &&
+  sudo bash "install-3mm-$release_tag.sh" --tag "$release_tag"
 ```
 
 The bootstrap checks and downloads the architecture-specific package. It then prints a
@@ -47,12 +59,10 @@ installation succeeds, use the device's Ethernet or Wi-Fi
 address (shown by `hostname -I`) in place of `<device-IP>`. From a browser on that LAN,
 open `http://<device-IP>:8895/setup`, choose **Standalone** and **Keep the operating
 system’s connection**, set the device name and administrator credentials, and **Save setup**.
-Finish Setup if prompted. Open `http://<device-IP>/user/login` and sign in with the
-administrator **email** and password you just set. If this address briefly shows **404**
-immediately after saving Setup, wait a few seconds and reload the same login URL.
-Do not repeat Setup. If the page loads but sign-in cannot connect, check
-`systemctl status 3mm-core.service 3mm-web.service`. On public 0.3.19, the web
-page and the login service can become available at different times.
+Wait for Setup to take you to the login page (finish if prompted). Sign in with the
+administrator **email** and password you just set. If the browser lost the handoff,
+open `http://<device-IP>/user/login`; do not submit Setup a second time.
+If login is unavailable, check `systemctl status 3mm-core.service 3mm-web.service`.
 Do not forward these HTTP ports to the Internet.
 
 ### Install Monitor and check the first quote
@@ -63,9 +73,8 @@ Do not forward these HTTP ports to the Internet.
    `Get-FileHash -Algorithm SHA256 .\3mm-crypto-monitor-0.8.4.zip` in PowerShell.
    Expected: `02ba896c934ae0629b0609ab28e146e33e882cb3996afce812e87a5451252a1e`.
    If the ZIP is missing or does not match, stop and ask the organizer for the correct file.
-2. Open **Extensions**. A clean database intentionally has no initial menu.
-   If a link is offered in the **Devices** page itself, choose it. On public 0.3.19
-   open `http://<device-IP>/extensions` in the same signed-in browser if no link is shown.
+2. After the first login, choose **Extensions** on the **Devices** page itself.
+   A clean database intentionally has no sidebar menu; you do not need to create one.
    Choose the ZIP and **Upload Extension**. On the **3mm Crypto Monitor**
    card, select version **0.8.4** and **Install and activate**. If asked for **Display Device Id**,
    select your local Standalone device by name, even for this browser-only pilot.
@@ -81,15 +90,32 @@ Do not forward these HTTP ports to the Internet.
    Under your account select **only** `monitor_configure`. Verify these two selections before
    **Allow access**. Close the dialog; if the reviewed version is inactive, activate it on the card.
 5. On the active card choose **Open**. Leave Monitor open until a fresh **BTC / USD** price
-   appears; on the clean Debian pilot the first sample arrived about 48 seconds after approval.
+   appears from Coinbase after approval; the first update can take a little time.
    A blank or stale value, or just an **Active** badge, is not a successful quote.
    If there is no fresh result, check that Coinbase is reachable and inspect **Settings →
    Diagnostics**. Do not enable CoinGecko or hardware permissions to troubleshoot this browser pilot.
 
+**Verified run, not an install pin:** On clean Debian 13 x86-64 these steps selected
+[v0.3.21](https://github.com/ldobranov/3mm/releases/tag/v0.3.21). Firefox displayed
+a fresh Coinbase quote of **59,254.80 USD per BTC**, received about 50 seconds after
+the single approval. CoinGecko was configured but not granted; no hardware was needed.
+
+### If Monitor loses access after a Core rollback
+
+If an update failed and the installer restored the previous Core, reload the admin
+page. A price still visible in an old tab is not evidence of a fresh quote.
+If **Extensions** reports that access reviews need recovery, an administrator can use
+**Restore application access reviews → Restore review access** there. This restores
+the ability to review applications on this installation; it does not approve them.
+Open Monitor's **Application access**, confirm only Coinbase and `monitor_configure`,
+then **Allow access → Close → Open**. Verify a new quote. Do not reset the device,
+reinstall Monitor or approve additional permissions to recover the saved settings.
+
 ## One-command Raspberry Pi installation
 
-On a supported Raspberry Pi OS or Debian installation with systemd and a working
-LAN connection, run:
+For the pilot, use the [tagged installer and matching release](#standalone-pilot-latest-stable-core-to-a-monitor-quote)
+above. The one-command alternative below uses the bootstrap from `main` to select
+a published stable **package** on a supported Raspberry Pi OS or Debian system:
 
 ```bash
 wget -qO- https://raw.githubusercontent.com/ldobranov/3mm/main/install.sh | sudo bash
@@ -180,8 +206,8 @@ longer than installations on a Pi 3 or newer.
 
 ## Installer options
 
-For the exact 0.3.19 pilot command, see the
-[Standalone walkthrough](#standalone-pilot-core-0319-to-a-monitor-quote) above.
+For the stable installer and matching tagged package, see the
+[Standalone walkthrough](#standalone-pilot-latest-stable-core-to-a-monitor-quote) above.
 
 Select a channel explicitly:
 

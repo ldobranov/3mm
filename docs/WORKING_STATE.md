@@ -7,14 +7,42 @@ and the [November 26 handoff](https://github.com/ldobranov/3mm/blob/8d3ecdb1d2df
 
 | Baseline | What is verified |
 | --- | --- |
-| Published pilot | [v0.3.20](https://github.com/ldobranov/3mm/releases/tag/v0.3.20), `4fb5a44`: the 24-file pilot change (`ffe5c7e`) plus the version bump. It does **not** include the later fixes below. |
-| Core source | `main` at `630e136`: [CI #254](https://github.com/ldobranov/3mm/actions/runs/46165754236) passed on its first attempt. That commit changes one test, not Core at runtime. |
-| Owner's Raspberry Pi | On Nov 28 the owner reported a clean Standalone 0.3.19 install on a new SD card and successful I²C enablement. No device check or deployment was performed for this handoff. |
+| Published pilot | [v0.3.21](https://github.com/ldobranov/3mm/releases/tag/v0.3.21) includes the post-0.3.20 changes below. |
+| Core source | `3951508` changes only VERSION on `81e334e`; [CI #256](https://github.com/ldobranov/3mm/actions/runs/46174221191) and [Release #83](https://github.com/ldobranov/3mm/actions/runs/46177491418) passed. |
+| Standalone first user / C5 | On fresh Debian 13 x86-64 the [stable walkthrough](INSTALLATION_GUIDE.md#standalone-pilot-latest-stable-core-to-a-monitor-quote) selected public v0.3.21 at run time. One Setup submission, first login and Devices → Extensions → Open led to a fresh Coinbase BTC/USD quote. No menu was seeded. |
+| Owner's Raspberry Pi | Owner reported a successful direct 0.3.19 → 0.3.21 update with Monitor continuing without errors. Read-only inspection confirmed current 0.3.21, previous 0.3.19 and HTTP 200 readiness for Core and Agent. No rollback or restart was performed on the Pi. |
 
-The next decision is which of the post-0.3.20 changes to include in a release
-candidate. Green source CI is not an installed upgrade or rollback check.
+On a separate Ubuntu 24.04 x86-64 copy running the public 0.3.19, Firefox showed
+a fresh Coinbase BTC/USD quote before the test. A deliberate web startup failure
+in the public 0.3.21 update triggered automatic rollback. Core and Agent recovered
+on 0.3.19; Monitor's package, settings revision/content, recorded Coinbase scope
+and `monitor_configure` right matched the baseline. Its previous approval was
+no longer effective: the old tab retained the price but received no new quote;
+after reload the display was gone. A fresh admin login confirmed HTTP 409
+(`review_key_recovery_required`).
+
+On the owner's approval, the admin panel recovered the review key on that
+same copy. Recovery alone left access ineffective. The review preselected
+only Coinbase and `monitor_configure`; CoinGecko was unchecked. One approval
+made exactly that selection effective. About 26 s later, Firefox displayed a
+fresh Coinbase BTC/USD quote of 59,280.26 (previous display: 59,310.40).
+The settings content and revision matched in both the UI and stored data;
+the Monitor package and instance also matched the pre-update baseline.
+The copy was stopped with its state preserved. No Raspberry Pi was contacted
+during reapproval; this proves recovery on x86-64, not a Pi rollback.
+
 Independent component updates also need their own delivery: updating Core alone
 does not replace a pinned connector worker.
+
+The clean Debian run used the tagged installer, its matching public package
+and the organizer's hash-verified Monitor 0.8.4 ZIP. After a single approval,
+Firefox displayed 59,254.80 USD per BTC (Coinbase sample received about 50 s
+after approval, not stale). A read-only check found only `connector:coinbase`
+and `monitor_configure` granted, with Core and Agent both ready. Configuring
+the required CoinGecko address did not grant its use. The copy was stopped;
+this run used neither the Pi nor hardware interfaces. Future installs select
+the latest stable tag once; repeat this walkthrough for a new release before
+calling that version verified.
 
 ## Changes on main after v0.3.20
 
@@ -45,7 +73,7 @@ skipped; 1,290 passed / 11 skipped).
 
 ## Pilot evidence and remaining friction
 
-- **Clean install / C5.** On clean Debian 13 x86-64 the [public 0.3.19 walkthrough](INSTALLATION_GUIDE.md#standalone-pilot-core-0319-to-a-monitor-quote) reached a live Monitor quote. The verified Monitor 0.8.4 ZIP is supplied separately. With the exact 24-file candidate later included in 0.3.20, one Setup submission led to a successful first login; Devices → Extensions → Open worked without seeding the menu. Monitor displayed a fresh Coinbase BTC/USD quote (61,486.18) after approving only `connector:coinbase` and `monitor_configure`. Confirming a connector address did not grant access. This was a local x86-64 install, not a run of the published 0.3.20 binary on ARM.
+- **Earlier clean install / C5.** On clean Debian 13 x86-64 the [public 0.3.19 walkthrough](https://github.com/ldobranov/3mm/blob/v0.3.20/docs/INSTALLATION_GUIDE.md#standalone-pilot-core-0319-to-a-monitor-quote) reached a live Monitor quote. The verified Monitor 0.8.4 ZIP is supplied separately. With the exact 24-file candidate later included in 0.3.20, one Setup submission led to a successful first login; Devices → Extensions → Open worked without seeding the menu. Monitor displayed a fresh Coinbase BTC/USD quote (61,486.18) after approving only `connector:coinbase` and `monitor_configure`. Confirming a connector address did not grant access. This was a local x86-64 install, not a run of the published 0.3.20 binary on ARM.
 - **Offline admin / CAP09.** The pilot bundles startup icons locally; signing in no longer requires an external stylesheet. The first-login handoff waits for the login page and Core, not the optional Runtime. External application data feeds still need network access.
 - **Update and rollback.** On a separate 0.3.18 → 0.3.19 update, the open Monitor tab received a new quote with unchanged package, settings and rights. A controlled startup failure rolled a second copy back to 0.3.18. The saved settings survived, but access needed explicit review-key recovery and reapproval. The older dialog offered both connectors: CoinGecko was unchecked before granting only Coinbase and `monitor_configure`. Monitor then received a new quote with the original settings. Recovery of a review key is not itself a grant.
 - **Older browser tabs.** A page already cached by 0.3.17 can survive the first update without requesting fresh HTML. Use the [old-panel recovery instructions](INSTALLATION_GUIDE.md#if-a-browser-tab-still-shows-the-old-panel). Neither this case nor the x86-64 rehearsals are proof of an on-device upgrade to the current source.
