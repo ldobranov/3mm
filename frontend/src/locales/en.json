@@ -1,4 +1,10 @@
 {
+  "packageProposal": {
+    "title": "Review a proposed package",
+    "loading": "Checking the source…",
+    "invalid": "Invalid proposal or unavailable source. Nothing was installed.",
+    "source": "Configured source"
+  },
   "agentModules": {
     "title": "Agent modules and hardware providers",
     "help": "Uploaded packages and installations on devices. Disabled is not uninstalled. Package deletion is separate from device removal.",

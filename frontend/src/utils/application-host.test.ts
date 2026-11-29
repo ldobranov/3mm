@@ -39,6 +39,27 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); localStorage.clear() })
 
 describe('public module-bound application host', () => {
+  it('links an exact offer to Core only for a current admin; never fetches ZIPs or calls install', async () => {
+    const proposal = {source:'pilot',offer_id:'job-42',module_id:'org.example.output',version:'1.0.0+local',sha256:'1'.repeat(64),size_bytes:15}
+    let admin = false
+    send.mockImplementation(async () => ({data:{access_version:1,entrypoint_id:'operations',audience:'operator',built_ui_sha256:null,
+      actor:{kind:'user',user_id:1,subject_id:'usr_'+'2'.repeat(32),terminal_id:null,platform_administrator:admin},
+      executor:{kind:'application',module_id:pkg.module_id,instance_id:'1'.repeat(24),artifact_sha256:pkg.source_sha256},
+      permission_ids:[],allowed_operation_ids:[],delegated_operation_ids:[],service_authority:'separate',admission_required:true}}))
+    const discovery = vi.spyOn(globalThis,'fetch').mockImplementation(async () => Response.json({proposal_version:1,source:'pilot'}))
+    const bound = createApplicationHost(pkg,entry()), link = bound.host.packageReview!.link
+    expect(await createApplicationHost(pkg,entry('public')).host.packageReview!.link(proposal)).toBeNull()
+    expect(await link(proposal)).toBeNull()
+    expect(discovery).not.toHaveBeenCalled()
+    admin = true
+    const href = await link(proposal)
+    expect(href).toMatch(/^\/extensions\/package-review\?/)
+    expect(new URL(href!,'https://core.test').searchParams.get('version')).toBe('1.0.0+local')
+    expect(discovery.mock.calls.map(c=>c[0])).toEqual(['https://api.test/api/v1/modules/proposal-sources/pilot'])
+    discovery.mockResolvedValue(new Response(null,{status:404}));expect(await link(proposal)).toBeNull()
+    await expect(link({...proposal,source:'https://other.test'})).rejects.toMatchObject({code:'invalid_request'})
+    bound.dispose();await expect(link(proposal)).rejects.toBeDefined()
+  })
   it.each(['backend_unset', 'ticket_denied'])('retains the first %s boundary across the real HTTP/session wrappers, with no duplicate or retry', async fault => {
     if (fault === 'backend_unset') vi.mocked(getBackendUrl).mockResolvedValue('')
     const device = 'dev_' + 'a'.repeat(32), trace = 'invoke_' + 'b'.repeat(32)
@@ -88,7 +109,7 @@ describe('public module-bound application host', () => {
   })
   it('exports no HTTP client, stores, router, credentials or host factory', () => {
     expect(Object.keys(publicHost).sort()).toEqual(['APPLICATION_HOST_VERSION', 'ApplicationHostError', 'applicationHostKey', 'useApplicationHost'])
-    expect(Object.keys(createApplicationHost(pkg, entry()).host)).toEqual(['access', 'delegations', 'presentation', 'getInfo', 'sessions', 'administration', 'files', 'invoke'])
+    expect(Object.keys(createApplicationHost(pkg, entry()).host)).toEqual(['packageReview','access', 'delegations', 'presentation', 'getInfo', 'sessions', 'administration', 'files', 'invoke'])
   })
   it.each(['public', 'kiosk', 'operator', 'administrator'] as const)('uses only %s credentials and audience path', async audience => {
     send.mockImplementation(async config => ({ data: config.method === 'GET' ? info(audience) : { result: 'ok' } }))

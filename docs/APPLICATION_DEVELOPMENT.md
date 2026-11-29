@@ -93,6 +93,12 @@ edit a built archive or replace different bytes under a published version.
 | Shared themed Vue controls | `@platform/ui/v1` |
 | Reviewed application operations and presentation | `@platform/application-ui/v1` |
 
+To propose an exact manifest-v2 ZIP to a local administrator, use the optional
+[`host.packageReview.link` contract](EXTENSION_PLATFORM_V2_PACKAGE_INSPECTION.md#c1a-общо-предложение-за-преглед-на-пакет).
+A published release and an authorized private build use the same review; neither
+the link nor the review installs anything or grants access. On hosts without
+this contract, omit the action.
+
 Use relative imports for the application's own code. Do not import `backend`,
 `agent`, `components`, `deployment`, `tools`, Core frontend aliases/stores/router,
 or removed `three_mm_*` / `@3mm/*` packages into the application. Do not vendor

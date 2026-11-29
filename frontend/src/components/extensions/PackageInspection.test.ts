@@ -77,6 +77,26 @@ describe('Read-only package inspection', () => {
     expect(wrapper.text()).toContain('Not checked')
   })
 
+  it('sends only the offered identity and refuses a response for a different selection', async () => {
+    const { module_id, version, size_bytes, sha256 } = result()
+    const release = { module_id, version, size_bytes, sha256 }
+    const wrapper = view(null)
+    const proposal = { source: 'pilot', offer_id: 'private-42', ...release }
+    const endpoint = '/api/v1/modules/proposal-sources/pilot/private-42/inspect'
+    await wrapper.setProps({ selection: proposal })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(http.post.mock.calls[0].slice(0, 2)).toEqual([endpoint, release])
+    expect(wrapper.find('.inspection-result').exists()).toBe(true)
+    await wrapper.setProps({ selection: { ...proposal, version: '2.0.0' } })
+    expect(wrapper.find('.inspection-result').exists()).toBe(false)
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('Nothing was installed')
+    expect(wrapper.find('.inspection-result').exists()).toBe(false)
+    expect(http.post.mock.calls.map(c => c[0])).toEqual([endpoint, endpoint])
+  })
+
   it.each(['exact_artifact', 'version_conflict'])('shows %s without install or replacement actions', async status => {
     http.post.mockResolvedValue({ data: result(status) })
     const wrapper = view()

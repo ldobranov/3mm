@@ -17,6 +17,8 @@ import {
 import { createApplicationAdministration } from './application-administration-host'
 import { createApplicationFiles } from './application-files-host'
 import { createApplicationAccess } from './application-access-host'
+import { readProposal, reviewHref } from './package-proposal'
+import type { ApplicationPackageProposal } from '../extension-ui/application-v1'
 
 const identifier = /^[a-z][a-z0-9_]{0,63}$/
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -216,6 +218,26 @@ export function createApplicationHost(pkg: CompiledUiPackage, entrypoint: Compil
   const accessHost = createApplicationAccess({ request, live, copyPayload, moduleId:binding.module,
     artifact:binding.hash, build:binding.build, entrypoint:binding.entrypoint, audience:binding.audience! })
   const host: ApplicationHost = Object.freeze({
+    packageReview: Object.freeze({ async link(input: ApplicationPackageProposal) {
+      live()
+      const p = readProposal(input as unknown as Record<string, unknown>)
+      if (!p) throw new ApplicationHostError('invalid_request')
+      if (!['operator', 'administrator'].includes(binding.audience || '')) return null
+      const identity = await infoIdentity(), access = await accessHost.access.getInfo()
+      if (!identity.token || !access.actor.platform_administrator || getToken() !== identity.token) return null
+      const ctl = new AbortController(); pending.add(ctl)
+      const timeout = setTimeout(() => ctl.abort(), 6000)
+      try {
+        const res = await fetch(identity.base + '/api/v1/modules/proposal-sources/' + p.source, {
+          headers:{Authorization:'Bearer ' + identity.token}, credentials:'omit', cache:'no-store', redirect:'error', signal:ctl.signal,
+        })
+        if (!res.ok) return null
+        const data = await res.json(), current = await infoIdentity()
+        return data?.proposal_version === 1 && data.source === p.source && identity.base === current.base &&
+          identity.token === current.token ? reviewHref(p) : null
+      } catch { live(); return null }
+      finally { clearTimeout(timeout); pending.delete(ctl) }
+    } }),
     access: accessHost.access,
     delegations: accessHost.delegations,
     presentation,

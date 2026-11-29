@@ -50,6 +50,7 @@ from backend.devices.updates.delivery_api import router as node_update_delivery_
 from backend.accounts.access.groups_api import router as group_router
 from backend.localization.api import router as language_router
 from backend.artifacts.api import router as modules_router
+from backend.artifacts.offer_delivery import router as package_offer_router
 from backend.accounts.access.permissions_api import router as permission_router
 from backend.accounts.access.roles_api import router as role_router
 from backend.accounts.sessions.api import router as session_router
@@ -224,6 +225,7 @@ app.include_router(device_runtime_features_router)
 app.include_router(device_capability_state_router)
 app.include_router(device_events_router)
 app.include_router(modules_router)
+app.include_router(package_offer_router)
 app.include_router(application_extensions_router)
 app.include_router(application_authority_router)
 if os.getenv("THREE_MM_LOCAL_SESSIONS") == "1" or os.getenv("THREE_MM_SESSION_LINKS") == "1":

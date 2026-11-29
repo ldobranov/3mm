@@ -1,9 +1,57 @@
 # Current working state
 
-Updated: 2026-11-28. For older decisions, see the [history through November 25](WORKING_STATE_HISTORY_2026-11-25.md)
+Updated: 2026-11-29. For older decisions, see the [history through November 25](WORKING_STATE_HISTORY_2026-11-25.md)
 and the [November 26 handoff](https://github.com/ldobranov/3mm/blob/8d3ecdb1d2dfad430892bc45680fd3b80b02758f/docs/WORKING_STATE.md).
 
 ## Active task and next result
+
+**C1a — an exact package proposal, independent of its producer (local; no release or deploy).**
+A Core administrator can inspect a package offered by any configured producer.
+Opening the link fetches no ZIP. On explicit inspection Core checks recipient,
+current offer, size, SHA-256 and manifest, and uses the same read-only review as
+manual ZIP inspection. No source catalog, package staging or permission grant.
+This supersedes the catalog/file-based C1a and its earlier Store handoff bundle.
+See the [producer and application-host contract](EXTENSION_PLATFORM_V2_PACKAGE_INSPECTION.md#c1a-общо-предложение-за-преглед-на-пакет).
+
+Two disposable Debian 13 v0.3.21 installations with the candidate, separate
+databases, identities and credentials, shared only an isolated loopback network.
+Source A used the actual Store service to draft and publish the original Child
+Center 0.7.23 (95,314 bytes, SHA-256 `3e879053bbc1e805e31e16c4712017313ed04f4a20bb69d27914e4ca5c5dfb23`);
+0.7.22 remained a real unpublished draft. The test generator created a private
+4,273-byte manifest-v2 ZIP with no Store record. Both producers delivered via
+Core's actual recipient-bound bridge, authenticated local RPC and response
+relay; the application-side operation handlers and two cards were test adapters,
+not new Store binaries. In Firefox on B both proposals reached the same review:
+new package, permissions not evaluated. No file picker or installation request.
+Repeat succeeded. Thirteen live refusals included wrong recipient/source,
+draft, withdrawn offers, stale identity, changed bytes, foreign session and
+a truncated HTTPS transfer. Grants, catalog, installations, stored ZIPs and
+compiled assets on both sides matched before/after. No child processes started
+during review. No changes to sibling applications or Raspberry.
+Verification: 102 Linux backend tests passed (package inspection, proposals,
+invocation and access), 63 frontend tests passed; production build and type
+check passed. The disposable Linux overlays and their test keys were removed.
+
+**Independent Store integration (local):** the Store team confirmed the new
+22,519-byte Core handoff (SHA-256 `593662f2897e01216de05f1c97e8ff638b6faa3a5a0a2a9ef3349b57abe42e7f`).
+We validated its two returned ZIPs and installed them through Extensions on
+separate, fully booted Debian 13 copies with the C1a candidate:
+Store Server 0.1.2 on A (`d04d78d7204236b93a3666a1a7b10a3d725cb80ad42267f2682396fe368e5870`),
+Store Client 0.1.4 on B (`e4a0f0935e6d5d9cb37dea805e0ca533d85bbfdb9c70934c613471515c42f007`).
+The pair had separate Core databases, identities, a private link without a
+default route, and verified HTTPS. There were no substitute cards, service
+handlers or file executors. On A, the Store uploaded both original Child Center
+ZIPs through its normal file service. Only 0.7.23 was published and offered to B.
+In Firefox on B, the real Store card opened the local Core review without a ZIP
+picker. Explicit inspection returned HTTP 200 for the original 95,314 bytes and
+digest above, catalog status `new`, permissions `not_evaluated`. Draft 0.7.22
+was absent from the catalog. Direct checks refused an unauthenticated receiver
+(401), unauthenticated source request (403), draft (403), and mismatched
+version (409). With B's real review screen already open, withdrawing the
+recipient on A blocked the next explicit inspection (403). Before/after hashes
+matched for both Core catalogs, installation and grant tables, stored package
+ZIPs and compiled assets. Installation beyond review, release and device
+deployment are outside C1a.
 
 | Baseline | What is verified |
 | --- | --- |

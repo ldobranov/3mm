@@ -30,6 +30,7 @@ from backend.devices.modules import lifecycle as module_management
 from backend.devices.modules.lifecycle import InstallationResponse
 from backend.artifacts.packages import MAX_PACKAGE_BYTES, ModulePackageError, validate_module_package
 from backend.artifacts.inspection import PackageInspectionResponse, describe_module_package
+from backend.artifacts import review_sources as review
 from backend.applications.authority.inspection import (
     AuthorityInspectionBaseline,
     inspect_application_authority,
@@ -48,7 +49,7 @@ from backend.applications.authority.access import (
     can_access_application_route,
     resolve_application_principal,
 )
-from backend.accounts.dependencies import require_admin
+from backend.accounts.dependencies import require_admin, require_user
 from backend.storage.sessions import get_db
 from packages.protocol.module_manifest import MODULE_ID_PATTERN, SEMVER_PATTERN
 from backend.appearance.api import router as theme_extensions_router
@@ -216,20 +217,29 @@ async def inspect_package(
         if len(blob) + len(chunk) > MAX_PACKAGE_BYTES:
             raise HTTPException(413, "module package exceeds the 10 MiB size limit")
         blob.extend(chunk)
+    return await _inspect_package_bytes(bytes(blob), db, include_authority_review)
+
+
+async def _inspect_package_bytes(blob, db, include_authority_review, selected=None):
     version = core_version()
     try:
         validated = await run_in_threadpool(
-            validate_module_package, bytes(blob), core_version=version,
+            validate_module_package, blob, core_version=version,
         )
     except (ModulePackageError, zipfile.BadZipFile, zlib.error, RuntimeError,
             NotImplementedError, RecursionError, UnicodeError) as exc:
         raise HTTPException(422, f"Package inspection failed (manifest v2 required): {str(exc)[:1000]}") from exc
+    if selected is not None and (validated.manifest.module_id, validated.manifest.version, validated.sha256) != (
+            selected.module_id, selected.version, selected.sha256):
+        raise review.refused(409, 'Package manifest does not match the selected offer.')
     # Even a caller's pending ORM state must not be flushed by this read operation.
     with db.no_autoflush:
         existing_sha256 = db.scalar(select(ModulePackage.sha256).where(
             ModulePackage.module_id == validated.manifest.module_id,
             ModulePackage.version == validated.manifest.version,
         ))
+    if selected is not None and existing_sha256 not in (None, selected.sha256):
+        raise review.refused(409, 'A different package already has this ID and version.')
     result = describe_module_package(
         validated, core_version=version, existing_sha256=existing_sha256,
     )
@@ -257,6 +267,50 @@ async def inspect_package(
             uploads_root=get_settings().backend.uploads_dir, core_version=version,
         )
     return result
+
+
+@router.get('/proposal-sources/{source_id}')
+def proposal_source(source_id: review.SourceId, response: Response, _admin: User = Depends(require_admin)):
+    review.source_for(source_id)
+    response.headers.update(review.NO_STORE)
+    return {'proposal_version': 1, 'source': source_id}
+
+
+def _recheck_review(alias, source, request, db):
+    if review.source_for(alias) != source:
+        raise review.refused(409, 'Package source changed during review.')
+    db.rollback()
+    require_admin(require_user(request.headers.get('Authorization'), db), db)
+
+
+@router.post('/proposal-sources/{source_id}/{offer_id}/inspect', response_model=PackageInspectionResponse)
+async def inspect_source_offer(source_id: review.SourceId, offer_id: review.OfferId, selected: review.PackageIdentity,
+                                 request: Request, response: Response,
+                                 _admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    response.headers.update(review.NO_STORE)
+    existing = db.scalar(select(ModulePackage.sha256).where(
+        ModulePackage.module_id == selected.module_id, ModulePackage.version == selected.version))
+    db.rollback()
+    with review.slot(review.outgoing):
+        source = review.source_for(source_id)
+        await review.confirm(source, offer_id, selected)
+        if existing is not None:
+            if existing != selected.sha256:
+                raise review.refused(409, 'A different package already has this ID and version.')
+            path = get_settings().backend.uploads_dir.resolve() / 'modules' / (existing + '.zip')
+            try:
+                blob = await run_in_threadpool(review.read_bounded, path, selected.size_bytes)
+            except (ValueError, OSError, RuntimeError):
+                raise review.refused(409, 'Registered archive could not be verified.') from None
+            review.verify_bytes(blob, selected)
+        else:
+            blob = await review.fetch(source, offer_id, 'application/zip', selected.size_bytes)
+            review.verify_bytes(blob, selected)
+        result = await _inspect_package_bytes(blob, db, True, selected)
+        db.rollback()
+        await review.confirm(source, offer_id, selected)
+        _recheck_review(source_id, source, request, db)
+        return result
 
 
 _store_slot = threading.Lock()

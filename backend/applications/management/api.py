@@ -303,14 +303,18 @@ def _user_from_claims(db: Session, claims: dict) -> User:
 
 
 
-async def _invoke_http(db, module_id, operation_id, request, audience, authorization=None):
+async def _invoke_http(db, module_id, operation_id, request, audience, authorization=None, *, offer_guard=None):
     from backend.applications.runtime.invocations import InvocationSpec, invoke_with_relay
     # Core minted the HTTP trace. Keep the app's support reference the same as
     # the caller's; the transport nonce and caller's idempotency key stay separate.
     correlation_id = current_trace_id(None) or ('invoke_' + uuid.uuid4().hex)
     def admit(*, check_ui=True):
         installation=_installation(db,module_id);package=_active_package(db,installation)
-        principal=(ApplicationPrincipal(kind="anonymous") if audience=="public"
+        if audience == "internal":
+            if offer_guard is None or operation_id != "package_offer_read":
+                raise HTTPException(403, "Internal operation unavailable")
+            offer_guard(installation, package, find_operation(_definition(package), operation_id))
+        principal=(ApplicationPrincipal(kind="anonymous") if audience in ("public", "internal")
             else resolve_application_principal(authorization,db))
         permission_ids=frozenset()
         if principal.kind=="user":

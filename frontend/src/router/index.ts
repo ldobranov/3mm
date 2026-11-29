@@ -75,6 +75,7 @@ export async function createRouterWithDynamicRoutes() {
     { path: '/security', name: 'Security', component: () => import('../views/Security.vue'), meta: { requiresAuth: true } },
     { path: '/users', name: 'Users', component: () => import('../views/Users.vue'), meta: { requiresAuth: true, requiresRole: 'admin' } },
     { path: '/extensions', name: 'Extensions', component: () => import('../views/Extensions.vue'), meta: { requiresAuth: true, requiresRole: 'admin', menuLabel: { en: 'Extensions' }, menuLabelKey: 'extensions.title' } },
+    { path: '/extensions/package-review', name: 'PackageProposalReview', component: () => import('../views/PackageProposalReview.vue'), meta: { requiresAuth: true, requiresRole: 'admin' } },
     {
       path: '/system/updates',
       name: 'SystemUpdates',

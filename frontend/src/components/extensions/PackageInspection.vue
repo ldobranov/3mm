@@ -3,10 +3,11 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import AuthorityReview from './AuthorityReview.vue'
 import type { AuthorityInspection } from './authority-review'
+import type { ApplicationPackageProposal } from '@/extension-ui/application-v1'
 import http from '@/utils/dynamic-http'
 import { useI18n } from '@/utils/i18n'
 
-const props = defineProps<{ file: File | null; disabled?: boolean }>()
+const props = defineProps<{ file: File | null; selection?: ApplicationPackageProposal; disabled?: boolean }>()
 const { t } = useI18n()
 interface Inspection {
   inspection_version: 1
@@ -46,7 +47,7 @@ const reset = () => {
   error.value = ''
   busy.value = false
 }
-watch(() => props.file, reset, { flush: 'sync' })
+watch([() => props.file, () => props.selection], reset, { flush: 'sync' })
 onBeforeUnmount(reset)
 const catalogLabel = computed(() => {
   switch (inspection.value?.catalog.status) {
@@ -58,9 +59,10 @@ const catalogLabel = computed(() => {
 })
 const inspect = async () => {
   const file = props.file
-  if (!file || props.disabled || busy.value) return
+  const selected = props.selection
+  if ((!file && !selected) || (file && selected) || props.disabled || busy.value) return
   reset()
-  if (!file.size || file.size > 10 * 1024 * 1024) {
+  if (file && (!file.size || file.size > 10 * 1024 * 1024)) {
     error.value = t('packageInspection.sizeLimit', 'Choose a non-empty ZIP no larger than 10 MiB.')
     return
   }
@@ -69,7 +71,10 @@ const inspect = async () => {
   busy.value = true
   try {
     // Raw bytes bypass JSON transformation and multipart temporary-file spooling.
-    const response = await http.post('/api/v1/modules/packages/inspect', file, {
+    const response = selected
+      ? await http.post('/api/v1/modules/proposal-sources/' + encodeURIComponent(selected.source) + '/' + encodeURIComponent(selected.offer_id) + '/inspect',
+          {module_id:selected.module_id, version:selected.version, sha256:selected.sha256, size_bytes:selected.size_bytes}, { signal: controller.signal, timeout: 75000 })
+      : await http.post('/api/v1/modules/packages/inspect', file, {
       headers: { 'Content-Type': 'application/zip' },
       transformRequest: [(body: unknown) => body],
       signal: controller.signal,
@@ -77,6 +82,9 @@ const inspect = async () => {
     })
     if (requestGeneration !== generation) return
     if (response.data?.inspection_version !== 1) throw new Error('Unsupported inspection response')
+    if (selected && (response.data.sha256 !== selected.sha256 ||
+      response.data.module_id !== selected.module_id || response.data.version !== selected.version ||
+      response.data.size_bytes !== selected.size_bytes)) throw new Error('Proposal changed')
     inspection.value = response.data as Inspection
   } catch (cause: unknown) {
     if (requestGeneration !== generation) return
@@ -95,7 +103,7 @@ const inspect = async () => {
 <template>
   <section class="package-inspection ui-stack" :aria-label="t('packageInspection.title', 'Package inspection')">
     <div class="inspection-toolbar">
-      <UiButton :disabled="!file || disabled" :loading="busy" @click="inspect">
+      <UiButton :disabled="(!file && !selection) || disabled" :loading="busy" @click="inspect">
         <i class="bi bi-search" aria-hidden="true"></i>
         {{ t('packageInspection.inspect', 'Inspect package') }}
       </UiButton>

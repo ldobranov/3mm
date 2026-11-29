@@ -124,7 +124,13 @@ export interface ApplicationPresentation {
   /** Future locale changes. Read getInfo() for the initial value; unsubscribe on disposal. */
   subscribe(listener: (info: ApplicationPresentationInfo) => void): () => void
 }
+export interface ApplicationPackageProposal {
+  readonly source: string; readonly offer_id: string; readonly module_id: string
+  readonly version: string; readonly sha256: string; readonly size_bytes: number
+}
 export interface ApplicationHost {
+  /** Optional on older hosts. Returns a Core-owned link, never bytes, grants or credentials. */
+  readonly packageReview?: { link(proposal: ApplicationPackageProposal): Promise<string | null> }
   readonly access: { getInfo(): Promise<ApplicationActorAccess> }
   readonly delegations: {
     create(operationId: string, payload: ApplicationPayload, requestId: string, ttlSeconds?: number): Promise<ApplicationDelegation>
