@@ -63,7 +63,8 @@ describe('application compiled routes', () => {
       const wrapper = mount(component)
       expect(wrapper.find('span').text()).toBe('bg-BG')
       expect(host.presentation.getInfo()).toEqual({ locale: 'bg-BG' })
-      expect(Object.keys(host)).toEqual(['access', 'delegations', 'presentation', 'getInfo', 'sessions', 'administration', 'files', 'invoke'])
+      expect(Object.keys(host).sort()).toEqual(['access', 'administration', 'delegations', 'files', 'getInfo', 'invoke', 'packageReview', 'presentation', 'sessions'])
+      expect(Object.keys(host.packageReview!)).toEqual(['link'])
       expect(loader).toHaveBeenCalledWith(pkg, pkg.entrypoints[0])
       locale.value = 'en'
       await nextTick()
