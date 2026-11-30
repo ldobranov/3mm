@@ -18,6 +18,7 @@ export interface ConnectorCredential {
 }
 export interface ConnectorSettings {
   module_id: string; artifact_sha256: string; snapshot: string; installation_id: number | null
+  review_ui_preparation_required: boolean
   encryption_available: boolean; connectors: readonly ConnectorState[]; credentials: readonly ConnectorCredential[]
 }
 export type ConnectorOutcome = { request_id: string; status: 'unknown' } |
@@ -61,13 +62,15 @@ function state(v: unknown, sha: string): ConnectorState {
 }
 export function readConnectorSettings(v: unknown, sha: string): ConnectorSettings {
   if (!object(v) || v.artifact_sha256 !== sha || typeof v.module_id !== 'string'
+      || typeof v.review_ui_preparation_required !== 'boolean'
       || typeof v.snapshot !== 'string' || !digest.test(v.snapshot) || typeof v.encryption_available !== 'boolean'
       || (v.installation_id !== null && (!Number.isSafeInteger(v.installation_id) || Number(v.installation_id) < 1))
       || !Array.isArray(v.connectors) || v.connectors.length > 64 || !Array.isArray(v.credentials) || v.credentials.length > 128) fail()
   const connectors = v.connectors.map(c => state(c, sha))
   if (new Set(connectors.map(c => c.connector_id)).size !== connectors.length || connectors.some(c => c.snapshot !== v.snapshot)) fail()
   return { module_id: v.module_id, artifact_sha256: sha, snapshot: v.snapshot, encryption_available: v.encryption_available,
-    installation_id: v.installation_id as number | null, connectors, credentials: v.credentials.map(c => {
+    installation_id: v.installation_id as number | null, review_ui_preparation_required: v.review_ui_preparation_required,
+    connectors, credentials: v.credentials.map(c => {
       if (!object(c) || !['basic','bearer','api_key'].includes(String(c.authentication))) fail()
       return { ...credential(c), authentication: c.authentication as string }
     }) }
@@ -80,9 +83,9 @@ export function readConnectorOutcome(v: unknown, sha: string, requestId: string)
 }
 export function createConnectorSettingsClient(sha: string) {
   if (!digest.test(sha)) fail()
-  const prefix = `/api/v1/application-extensions/packages/${sha}/connector-settings`
+  const prefix = `/api/v1/application-extensions/packages/${sha}`
   let origin: string | undefined
-  async function request(path: string, body?: ConnectorSave) {
+  async function request(path: string, body?: ConnectorSave | Record<string, never>, timeout = 15_000) {
     let dispatched = false
     try {
       const base = await getBackendUrl(), token = getToken()
@@ -92,7 +95,8 @@ export function createConnectorSettingsClient(sha: string) {
       // No shared refresh/retry interceptors, especially for credential mutations.
       dispatched = true
       const result = await axios.request({ url: base + prefix + path, method: body ? 'POST' : 'GET',
-        data: body, headers: { Authorization: `Bearer ${token}` }, withCredentials: false, timeout: 15_000 })
+        data: body, headers: { Authorization: `Bearer ${token}` }, withCredentials: false, timeout })
+      if (path === '/prepare-ui' && (await getBackendUrl() !== base || getToken() !== token)) fail()
       return result.data
     } catch (error) {
       if (error instanceof ConnectorSettingsError) throw error
@@ -106,16 +110,20 @@ export function createConnectorSettingsClient(sha: string) {
     }
   }
   return {
-    async inspect() { return readConnectorSettings(await request(''), sha) },
+    async inspect() { return readConnectorSettings(await request('/connector-settings'), sha) },
+    async prepareUi() {
+      const result = await request('/prepare-ui', {}, 330_000)
+      if (!object(result) || result.sha256 !== sha) fail()
+    },
     async save(connectorId: string, body: ConnectorSave) {
       if (!identifier.test(connectorId) || !/^[a-f0-9]{32}$/.test(body.request_id)) fail()
-      const value = await request('/' + connectorId, body)
+      const value = await request('/connector-settings/' + connectorId, body)
       try { return readConnectorOutcome(value, sha, body.request_id) }
       catch { throw new ConnectorSettingsError('unconfirmed') }
     },
     async outcome(requestId: string) {
       if (!/^[a-f0-9]{32}$/.test(requestId)) fail()
-      return readConnectorOutcome(await request('/outcomes/' + requestId), sha, requestId)
+      return readConnectorOutcome(await request('/connector-settings/outcomes/' + requestId), sha, requestId)
     },
   }
 }

@@ -173,7 +173,7 @@ app.add_middleware(
     allow_methods=["*"],  # Allow all HTTP methods
     allow_headers=["*"],  # Allow all headers
     # Browser file downloads verify these digests across the frontend/API ports.
-    expose_headers=["Authorization-Token", "X-Content-SHA256", "X-Chunk-SHA256", "X-3mm-Trace-Id"],
+    expose_headers=["Authorization-Token", "X-Content-SHA256", "X-Chunk-SHA256", "X-3mm-Trace-Id", "X-3mm-Package-Review"],
 )
 
 class PublicAssetFiles(StaticFiles):

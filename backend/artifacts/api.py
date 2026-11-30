@@ -1,12 +1,12 @@
 """Validated module catalog and per-device lifecycle API."""
 import hashlib
 import json
+import os
 import re
+import secrets
 import shutil
-import threading
 import zipfile
 import zlib
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, Response, UploadFile
@@ -31,6 +31,7 @@ from backend.devices.modules.lifecycle import InstallationResponse
 from backend.artifacts.packages import MAX_PACKAGE_BYTES, ModulePackageError, validate_module_package
 from backend.artifacts.inspection import PackageInspectionResponse, describe_module_package
 from backend.artifacts import review_sources as review
+from backend.artifacts.admission import catalog_refusal as _catalog_refusal, package_store_slot as _package_store_slot
 from backend.applications.authority.inspection import (
     AuthorityInspectionBaseline,
     inspect_application_authority,
@@ -220,18 +221,21 @@ async def inspect_package(
     return await _inspect_package_bytes(bytes(blob), db, include_authority_review)
 
 
-async def _inspect_package_bytes(blob, db, include_authority_review, selected=None):
+def _validate_inspection(blob, selected=None):
     version = core_version()
     try:
-        validated = await run_in_threadpool(
-            validate_module_package, blob, core_version=version,
-        )
+        validated = validate_module_package(blob, core_version=version)
     except (ModulePackageError, zipfile.BadZipFile, zlib.error, RuntimeError,
             NotImplementedError, RecursionError, UnicodeError) as exc:
         raise HTTPException(422, f"Package inspection failed (manifest v2 required): {str(exc)[:1000]}") from exc
     if selected is not None and (validated.manifest.module_id, validated.manifest.version, validated.sha256) != (
             selected.module_id, selected.version, selected.sha256):
         raise review.refused(409, 'Package manifest does not match the selected offer.')
+    return validated
+
+
+async def _inspect_package_bytes(blob, db, include_authority_review, selected=None):
+    validated = await run_in_threadpool(_validate_inspection, blob, selected)
     # Even a caller's pending ORM state must not be flushed by this read operation.
     with db.no_autoflush:
         existing_sha256 = db.scalar(select(ModulePackage.sha256).where(
@@ -241,7 +245,7 @@ async def _inspect_package_bytes(blob, db, include_authority_review, selected=No
     if selected is not None and existing_sha256 not in (None, selected.sha256):
         raise review.refused(409, 'A different package already has this ID and version.')
     result = describe_module_package(
-        validated, core_version=version, existing_sha256=existing_sha256,
+        validated, core_version=core_version(), existing_sha256=existing_sha256,
     )
     if include_authority_review:
         baseline = None
@@ -264,7 +268,7 @@ async def _inspect_package_bytes(blob, db, include_authority_review, selected=No
                     baseline = AuthorityInspectionBaseline(*row)
         result.authority_review = await run_in_threadpool(
             inspect_application_authority, validated, baseline=baseline,
-            uploads_root=get_settings().backend.uploads_dir, core_version=version,
+            uploads_root=get_settings().backend.uploads_dir, core_version=core_version(),
         )
     return result
 
@@ -280,7 +284,9 @@ def _recheck_review(alias, source, request, db):
     if review.source_for(alias) != source:
         raise review.refused(409, 'Package source changed during review.')
     db.rollback()
-    require_admin(require_user(request.headers.get('Authorization'), db), db)
+    claims = require_user(request.headers.get('Authorization'), db)
+    require_admin(claims, db)
+    return claims
 
 
 @router.post('/proposal-sources/{source_id}/{offer_id}/inspect', response_model=PackageInspectionResponse)
@@ -288,54 +294,62 @@ async def inspect_source_offer(source_id: review.SourceId, offer_id: review.Offe
                                  request: Request, response: Response,
                                  _admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     response.headers.update(review.NO_STORE)
-    existing = db.scalar(select(ModulePackage.sha256).where(
-        ModulePackage.module_id == selected.module_id, ModulePackage.version == selected.version))
-    db.rollback()
     with review.slot(review.outgoing):
         source = review.source_for(source_id)
-        await review.confirm(source, offer_id, selected)
-        if existing is not None:
-            if existing != selected.sha256:
-                raise review.refused(409, 'A different package already has this ID and version.')
-            path = get_settings().backend.uploads_dir.resolve() / 'modules' / (existing + '.zip')
-            try:
-                blob = await run_in_threadpool(review.read_bounded, path, selected.size_bytes)
-            except (ValueError, OSError, RuntimeError):
-                raise review.refused(409, 'Registered archive could not be verified.') from None
-            review.verify_bytes(blob, selected)
-        else:
-            blob = await review.fetch(source, offer_id, 'application/zip', selected.size_bytes)
-            review.verify_bytes(blob, selected)
+        blob = await _read_offer(source, offer_id, selected, db)
         result = await _inspect_package_bytes(blob, db, True, selected)
         db.rollback()
         await review.confirm(source, offer_id, selected)
-        _recheck_review(source_id, source, request, db)
+        claims = _recheck_review(source_id, source, request, db)
+        # Standalone UI has no inactive lifecycle: registration would publish routes.
+        if result.package_kind != 'compiled_ui':
+            response.headers['X-3mm-Package-Review'] = review.receipt(source_id, source, offer_id, selected, claims)
         return result
 
 
-_store_slot = threading.Lock()
+async def _read_offer(source, offer_id, selected, db):
+    existing = db.scalar(select(ModulePackage.sha256).where(
+        ModulePackage.module_id == selected.module_id, ModulePackage.version == selected.version))
+    db.rollback()
+    await review.confirm(source, offer_id, selected)
+    if existing is not None:
+        if existing != selected.sha256:
+            raise review.refused(409, 'A different package already has this ID and version.')
+        path = get_settings().backend.uploads_dir.resolve() / 'modules' / (existing + '.zip')
+        try:
+            blob = await run_in_threadpool(review.read_bounded, path, selected.size_bytes)
+        except (ValueError, OSError, RuntimeError):
+            raise review.refused(409, 'Registered archive could not be verified.') from None
+    else:
+        blob = await review.fetch(source, offer_id, 'application/zip', selected.size_bytes)
+    review.verify_bytes(blob, selected)
+    return blob
 
 
-def _catalog_refusal(status, stage, reason):
-    from backend.system.diagnostics.catalog import explain_case
-    from backend.system.diagnostics.failures import note_failure
-    try:
-        note_failure(stage, reason)
-    except Exception:
-        pass  # Recording is optional; it cannot change the refusal.
-    return HTTPException(status, explain_case(stage, reason)['summary'])
-
-
-@contextmanager
-def _package_store_slot():
-    # Per Core process. No queue and no automatic replay. The DB unique
-    # constraint remains authoritative across processes.
-    if not _store_slot.acquire(blocking=False):
-        raise _catalog_refusal(503, 'package.admission', 'package_store_busy')
-    try:
-        yield
-    finally:
-        _store_slot.release()
+@router.post('/proposal-sources/{source_id}/{offer_id}/register', response_model=review.PackageIdentity)
+async def register_source_offer(source_id: review.SourceId, offer_id: review.OfferId, body: review.RegistrationRequest,
+                                request: Request, response: Response, _admin: User = Depends(require_admin),
+                                db: Session = Depends(get_db)):
+    response.headers.update(review.NO_STORE)
+    selected = body.selected
+    with review.slot(review.outgoing):
+        source = review.source_for(source_id)
+        def authorize():
+            claims = _recheck_review(source_id, source, request, db)
+            review.check_receipt(body.review_receipt, source_id, source, offer_id, selected, claims)
+        authorize()
+        blob = await _read_offer(source, offer_id, selected, db)
+        validated = await run_in_threadpool(_validate_inspection, blob, selected)
+        if validated.compiled_ui is not None and validated.application_extension is None:
+            raise review.refused(422, 'This package cannot be registered without publishing its interface.')
+        db.rollback()
+        await review.confirm(source, offer_id, selected)
+        def store():
+            with _package_store_slot():
+                authorize()
+                _store_package(blob, validated, db, build_ui=False)
+        await run_in_threadpool(store)
+    return selected
 
 
 @router.post("/packages",response_model=PackageResponse)
@@ -351,7 +365,7 @@ def upload_package(package:UploadFile=File(...),_admin:User=Depends(require_admi
         return _store_package(blob, validated, db)
 
 
-def _store_package(blob, validated, db):
+def _store_package(blob, validated, db, *, build_ui=True):
     """One immutable catalog path for uploads and inert built-in preparation."""
     by_version = (ModulePackage.module_id == validated.manifest.module_id,
                   ModulePackage.version == validated.manifest.version)
@@ -361,9 +375,12 @@ def _store_package(blob, validated, db):
         registered = lookup.scalar(select(ModulePackage.sha256).where(*by_version))
     if registered is not None and registered != validated.sha256:
         raise _catalog_refusal(409, 'package.catalog_check', 'package_version_conflict')
-    root=get_settings().backend.uploads_dir.resolve()/"modules"; root.mkdir(parents=True,exist_ok=True)
+    root=get_settings().backend.uploads_dir.resolve()/"modules"
+    if root.is_symlink():
+        raise HTTPException(409, 'Package archive directory could not be verified')
     path=root/f"{validated.sha256}.zip"
-    if validated.compiled_ui is not None:
+    if build_ui and validated.compiled_ui is not None:
+        root.mkdir(parents=True, exist_ok=True)
         try:
             compile_ui_package(blob, validated)
         except CompiledUiBuildError as exc:
@@ -380,22 +397,55 @@ def _store_package(blob, validated, db):
                 status = 503 if reason in {'compiler_entry_unreadable', 'compiler_output_invalid'} else 422
                 raise HTTPException(status, explain_case(stage, reason)['summary']) from None
             raise HTTPException(422, str(exc)) from exc
-    package_created = not path.exists()
-    if package_created: path.write_bytes(blob)
     record=ModulePackage(module_id=validated.manifest.module_id,version=validated.manifest.version,manifest=validated.manifest.model_dump(mode="json"),sha256=validated.sha256,size_bytes=validated.size_bytes,file_path=str(path),registrations=[x.model_dump(mode="json") for x in validated.manifest.registrations])
-    db.add(record)
-    try: db.commit()
-    except IntegrityError:
-        db.rollback(); record=db.scalar(select(ModulePackage).where(*by_version))
-        if record is None or record.sha256 != validated.sha256:
-            if package_created:
-                path.unlink(missing_ok=True)
-            if record is not None:
-                raise _catalog_refusal(409, 'package.catalog_commit', 'package_version_conflict') from None
-            raise HTTPException(409, 'Package registration could not be confirmed; inspect the catalog.') from None
+    existing = db.scalar(select(ModulePackage).where(*by_version))
+    if existing is not None:
+        if existing.sha256 != validated.sha256:
+            raise _catalog_refusal(409, 'package.catalog_commit', 'package_version_conflict')
+        _verify_catalog_zip(path, blob)
+        record = existing
+    else:
+        # Stage all bytes before acquiring SQLite's writer lock. Publish by
+        # no-replace hard link inside the short unique-row transaction.
+        root.mkdir(parents=True, exist_ok=True)
+        staged = root / ('.pending-' + secrets.token_hex(16))
+        created = False
+        try:
+            with staged.open('xb') as archive: archive.write(blob)
+            db.add(record)
+            try:
+                db.flush()
+            except IntegrityError:
+                db.rollback()
+                record = db.scalar(select(ModulePackage).where(*by_version))
+                if record is None or record.sha256 != validated.sha256:
+                    raise _catalog_refusal(409, 'package.catalog_commit', 'package_version_conflict') from None
+                _verify_catalog_zip(path, blob)
+            else:
+                try:
+                    os.link(staged, path)
+                    created = True
+                except FileExistsError:
+                    _verify_catalog_zip(path, blob)
+                db.commit()
+        except Exception:
+            if created: path.unlink(missing_ok=True)
+            db.rollback()
+            raise
+        finally:
+            staged.unlink(missing_ok=True)
     record.has_connector_settings = bool(validated.application_extension and validated.application_extension.connectors)
     record.has_kiosk_interface = bool(validated.application_extension and any(r.audience=='kiosk' for r in validated.application_extension.routes) and any('kiosk' in op.audiences for op in validated.application_extension.operations))
     return record
+
+
+def _verify_catalog_zip(path, blob):
+    try:
+        if review.read_bounded(path, len(blob)) == blob:
+            return
+    except (OSError, ValueError, RuntimeError):
+        pass
+    raise HTTPException(409, 'Stored archive does not match the selected package')
 
 @router.get("/packages",response_model=list[PackageResponse])
 def list_packages(_admin:User=Depends(require_admin),db:Session=Depends(get_db)):

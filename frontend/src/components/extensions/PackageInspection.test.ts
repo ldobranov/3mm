@@ -43,7 +43,7 @@ const authorityResult = () => ({
 })
 const mounted: ReturnType<typeof mount>[] = []
 const view = (file: File | null = new File(['test ZIP'], 'review.zip')) => {
-  const wrapper = mount(PackageInspection, { props: { file } })
+  const wrapper = mount(PackageInspection, { props: { file }, global: { stubs: { RouterLink: true } } })
   mounted.push(wrapper)
   return wrapper
 }
@@ -95,6 +95,25 @@ describe('Read-only package inspection', () => {
     expect(wrapper.get('[role="alert"]').text()).toContain('Nothing was installed')
     expect(wrapper.find('.inspection-result').exists()).toBe(false)
     expect(http.post.mock.calls.map(c => c[0])).toEqual([endpoint, endpoint])
+  })
+
+  it.each([true, false])('adds only the explicitly reviewed proposal, confirmed=%s', async confirmed => {
+    const {module_id, version, size_bytes, sha256} = result()
+    const identity = { module_id, version, size_bytes, sha256 }
+    const review_receipt = '1999999999.' + 'c'.repeat(64)
+    http.post.mockResolvedValueOnce({data:result(),headers:{'x-3mm-package-review':review_receipt}})
+    const wrapper = view(null)
+    await wrapper.setProps({selection:{source:'pilot', offer_id:'p', ...identity}})
+    await wrapper.get('button').trigger('click'); await flushPromises()
+    const add = wrapper.findAll('button').find(b => b.text()==='Add to Extensions')!
+    expect(http.post).toHaveBeenCalledTimes(1)
+    if (confirmed) http.post.mockResolvedValueOnce({data:identity})
+    else http.post.mockRejectedValueOnce(new Error('lost reply'))
+    await add.trigger('click'); await flushPromises()
+    expect(http.post.mock.calls[1].slice(0,2)).toEqual(['/api/v1/modules/proposal-sources/pilot/p/register', {selected:identity,review_receipt}])
+    expect(wrapper.findAll('button').some(b => b.text()==='Add to Extensions')).toBe(false)
+    expect(wrapper.text()).toContain(confirmed ? 'Package added' : 'not confirmed')
+    expect(http.post).toHaveBeenCalledTimes(2)
   })
 
   it.each(['exact_artifact', 'version_conflict'])('shows %s without install or replacement actions', async status => {

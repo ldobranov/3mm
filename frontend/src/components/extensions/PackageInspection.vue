@@ -37,6 +37,8 @@ interface Inspection {
 const inspection = ref<Inspection | null>(null)
 const busy = ref(false)
 const error = ref('')
+const receipt = ref('')
+const registered = ref(false)
 let generation = 0
 let controller: AbortController | null = null
 const reset = () => {
@@ -44,6 +46,8 @@ const reset = () => {
   controller?.abort()
   controller = null
   inspection.value = null
+  receipt.value = ''
+  registered.value = false
   error.value = ''
   busy.value = false
 }
@@ -86,6 +90,8 @@ const inspect = async () => {
       response.data.module_id !== selected.module_id || response.data.version !== selected.version ||
       response.data.size_bytes !== selected.size_bytes)) throw new Error('Proposal changed')
     inspection.value = response.data as Inspection
+    const value = response.headers?.['x-3mm-package-review']
+    if (selected && typeof value === 'string' && /^\d{10}\.[0-9a-f]{64}$/.test(value)) receipt.value = value
   } catch (cause: unknown) {
     if (requestGeneration !== generation) return
     const detail = (cause as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
@@ -96,6 +102,30 @@ const inspect = async () => {
       busy.value = false
       controller = null
     }
+  }
+}
+const register = async () => {
+  const selected = props.selection, reviewed = inspection.value
+  if (!selected || !reviewed || reviewed.catalog.status !== 'new' || !receipt.value || props.disabled || busy.value) return
+  const { module_id, version, size_bytes, sha256 } = selected
+  const requestGeneration = generation, review_receipt = receipt.value
+  // An unconfirmed write is never automatically retried. Inspect again to reconcile.
+  receipt.value = ''; error.value = ''; busy.value = true
+  controller = new AbortController()
+  try {
+    const { data } = await http.post('/api/v1/modules/proposal-sources/' + encodeURIComponent(selected.source)
+      + '/' + encodeURIComponent(selected.offer_id) + '/register', { selected: {module_id, version, size_bytes, sha256}, review_receipt },
+      {signal: controller.signal, timeout: 75000})
+    if (requestGeneration !== generation) return
+    if (data?.module_id !== module_id || data.version !== version || data.sha256 !== sha256 || data.size_bytes !== size_bytes) throw Error()
+    inspection.value = {...reviewed, catalog: {status:'exact_artifact', existing_sha256:sha256}}
+    registered.value = true
+  } catch (cause) {
+    if (requestGeneration !== generation) return
+    const detail = (cause as {response?: {data?: {detail?: unknown}}})?.response?.data?.detail
+    error.value = typeof detail === 'string' ? detail : t('packageProposal.unconfirmed','Adding the package was not confirmed. Inspect again to check Extensions.')
+  } finally {
+    if (requestGeneration === generation) { busy.value = false; controller = null }
   }
 }
 </script>
@@ -127,6 +157,12 @@ const inspect = async () => {
         <div><dt>{{ t('packageInspection.consumes', 'Consumes capabilities') }}</dt><dd>{{ inspection.manifest.capabilities.consumes.join(', ') || '—' }}</dd></div>
       </dl>
       <p class="inspection-notice">{{ t('packageInspection.warning', 'Publisher and signature are not verified. Dependencies and conflicts are declared, not resolved. Inspection is not approval and does not guarantee installation; uploading remains a separate action.') }}</p>
+      <div v-if="selection && receipt && inspection.catalog.status === 'new'" class="ui-stack">
+        <small>{{ t('packageProposal.addHelp', 'Saves the reviewed archive only. It does not build, activate or approve access.') }}</small>
+        <UiButton :disabled="busy || disabled" @click="register">{{ t('packageProposal.add','Add to Extensions') }}</UiButton>
+      </div>
+      <p v-if="registered" role="status">{{ t('packageProposal.added','Package added. You can continue in Extensions.') }}</p>
+      <RouterLink v-if="selection && inspection.catalog.status === 'exact_artifact'" to="/extensions">{{ t('packageProposal.openExtensions','Go to Extensions') }}</RouterLink>
       <AuthorityReview v-if="inspection.package_kind === 'application'" :value="inspection.authority_review" />
       <details v-if="inspection.data_practices">
         <summary>{{ t('packageInspection.data.title', 'How the application says it handles data') }}</summary>

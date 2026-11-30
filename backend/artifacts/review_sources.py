@@ -1,10 +1,12 @@
 """Receiver of recipient-scoped exact package offers. No source catalog or grants."""
 import hashlib
+import hmac
 import json
 import os
 import re
 import ssl
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
@@ -49,6 +51,28 @@ class PackageIdentity(Strict):
     version: Annotated[str, Field(pattern=SEMVER_PATTERN, max_length=80)]
     sha256: Sha
     size_bytes: Annotated[int, Field(ge=1, le=MAX_PACKAGE_BYTES)]
+
+
+class RegistrationRequest(Strict):
+    selected: PackageIdentity
+    review_receipt: Annotated[str, Field(pattern=r'^[0-9]{10}\.[0-9a-f]{64}$')]
+
+
+def receipt(alias, source, offer_id, selected, claims, expires=None):
+    """Receipt for an exact inspection, not a login token or install permission."""
+    from backend.accounts.tokens import SECRET_KEY
+    expires = int(time.time()) + 600 if expires is None else expires
+    fields = [expires, alias, source.origin, source.ca_file, source.token.get_secret_value(),
+              offer_id, selected.model_dump(), str(claims.get('sub') or claims['user_id']), claims.get('sid'), claims.get('token_version', 0)]
+    key = hmac.digest(SECRET_KEY.encode(), b'3mm.package-registration.review.v1', 'sha256')
+    mac = hmac.digest(key, json.dumps(fields, separators=(',', ':'), sort_keys=True).encode(), 'sha256')
+    return f'{expires}.{mac.hex()}'
+
+
+def check_receipt(value, alias, source, offer_id, selected, claims):
+    expires = int(value.split('.')[0])
+    if expires <= time.time() or not hmac.compare_digest(value, receipt(alias, source, offer_id, selected, claims, expires)):
+        raise refused(409, 'Review this exact package again before adding it.')
 
 
 class Source(Strict):

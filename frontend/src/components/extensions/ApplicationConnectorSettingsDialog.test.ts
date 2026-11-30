@@ -6,7 +6,7 @@ import { ConnectorSettingsError } from './connector-settings'
 import { connectorSettings, settingsSha } from './connector-settings.fixtures'
 import Dialog from './ApplicationConnectorSettingsDialog.vue'
 
-const client = vi.hoisted(() => ({ inspect: vi.fn(), save: vi.fn(), outcome: vi.fn() }))
+const client = vi.hoisted(() => ({ inspect: vi.fn(), save: vi.fn(), outcome: vi.fn(), prepareUi: vi.fn() }))
 vi.mock('./connector-settings', async importOriginal => ({
   ...await importOriginal<typeof import('./connector-settings')>(), createConnectorSettingsClient: () => client,
 }))
@@ -45,6 +45,32 @@ async function draft(wrapper: ReturnType<typeof mount>) {
 }
 
 describe('Core-owned connector settings', () => {
+  it.each(['ready','prepared','lost','still missing','changed'] as const)(
+    'opens the review only after explicit, confirmed preparation: %s', async scenario => {
+      const saved = connectorSettings()
+      Object.assign(saved, { installation_id: 7, review_ui_preparation_required: scenario !== 'ready' })
+      Object.assign(saved.connectors[0]!, { state: 'configured', destination_origin: 'https://service.example' })
+      client.inspect.mockResolvedValueOnce(saved).mockResolvedValue({
+        ...saved, review_ui_preparation_required: scenario === 'still missing',
+        snapshot: scenario === 'changed' ? 'c'.repeat(64) : saved.snapshot,
+      })
+      if (scenario === 'lost') client.prepareUi.mockRejectedValueOnce(new Error('lost'))
+      else client.prepareUi.mockResolvedValue(undefined)
+      const wrapper = await render()
+      expect(client.prepareUi).not.toHaveBeenCalled()
+      expect(wrapper.emitted('reviewStart')).toBeUndefined()
+      expect(wrapper.get('.connector-review-start').text()).toBe(scenario === 'ready'
+        ? 'Review access and startup' : 'Prepare interface and review access')
+      await wrapper.get('.connector-review-start').trigger('click'); await flushPromises()
+      expect(client.prepareUi).toHaveBeenCalledTimes(scenario === 'ready' ? 0 : 1)
+      if (scenario === 'ready' || scenario === 'prepared') expect(wrapper.emitted('reviewStart')).toEqual([[saved.module_id]])
+      else {
+        expect(wrapper.emitted('reviewStart')).toBeUndefined()
+        expect(wrapper.find('.connector-save').exists()).toBe(false)
+        expect(wrapper.get('[role="alert"]').text()).toContain('Refresh to check')
+      }
+      expect(client.save).not.toHaveBeenCalled()
+    })
   it('opens the named connector with an editable suggestion, without saving or granting', async () => {
     const data = connectorSettings()
     client.inspect.mockResolvedValue({ ...data, connectors: [...data.connectors,

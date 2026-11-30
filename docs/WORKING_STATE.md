@@ -16,6 +16,85 @@ left the first installation disabled. Changing the active connection and declini
 kept the same process without effective access. Approval restarted it with effective
 access; a stale approval returned 409 without another restart. No live upstream was used.
 
+**C1b — explicitly add a reviewed proposal to Extensions (local candidate).**
+C1a is separately committed at `329ccd2`. C1b uses the same producer contract
+and an expiring review receipt bound to the authenticated admin/session, source,
+offer and exact archive. Registration rechecks recipient access and integrity
+and uses the shared catalog writer without compiling, installing or granting.
+If the administrator later chooses installation in Extensions, the UI build is
+a separate step. Standalone compiled UI without an inactive lifecycle remains
+review-only. See the [C1b contract](EXTENSION_PLATFORM_V2_PACKAGE_INSPECTION.md#c1b-изрично-добавяне-на-прегледания-пакет).
+
+**Store → guided startup (on CAP06 `0413d94`, local).** The original Store card
+added the exact Child Center 0.7.23 ZIP, but permission preview then returned
+409 `unsupported_authority`: the connector was saved, while the registered
+package had no built interface. Core now reports that missing prerequisite.
+Only “Prepare interface and review access” builds it; neither saving, adding,
+nor opening the dialog does so. After an unconfirmed preparation the dialog
+offers a status refresh, without repeating the build, granting or starting.
+On isolated Debian with Store Server 0.1.2 and Client 0.1.4, the saved setup
+reached a real review, then an explicitly approved first start with effective
+access. A new empty receiver also reached review without a file picker or
+advance activation. The optional connector was unchecked; closing the review
+left Child Center disabled with no effective grant. Reopening it and explicitly
+approving started the app with effective access, without a second build.
+No external Barsy service or Pi
+was contacted. Checks: 88 Linux backend tests, 394 frontend tests, type check
+and production build. The C1a host-contract test also passed independently on
+`0413d94` (5 tests); keep it separate from C1b and the parked CAP15 work.
+
+Verified with the original Store Server 0.1.2 on A and Store Client 0.1.4
+on B, two isolated Debian 13 installations. From the real Child Center 0.7.23
+card the administrator inspected, added and opened Extensions: exactly one
+staged card with the separate “Install and activate” action. Repeating the same
+confirmation returned 200 without a duplicate. B gained only the one catalog
+row and original 95,314-byte ZIP; A, both sets of installations/grants and all
+compiled assets were unchanged. Before the successful run, changing one byte
+in transit after inspection returned 409, and withdrawing the recipient after
+inspection returned 403; both left the catalog, archives, installs and grants
+unchanged. No changes to either Store project, Child Center or rasp-3mm.
+Checks: frontend 129 passed plus type check and production build; backend 97
+passed on Windows, and 44 passed in an overlapping Linux group which included
+the four POSIX-only link tests. Next: review C1b as a separate commit; no push,
+release or device deployment is part of this handoff.
+
+**rasp-3mm — C1a/C1b-only test deployment (no new public release):** the
+standard immutable Core installer activated `local-9503bb956e22c1b49ab098fc`,
+with `v0.3.21` as its rollback target. The all-component deployment helper
+would have replaced the independently installed default application host; it
+was not used. Both proposal routes and the served frontend asset were verified.
+Core, Agent and web returned 200; all ten independent component pointer pairs,
+the catalog, app configurations, installation and grant tables matched their
+pre-deploy state. No reboot or changes to the three installed apps. Local
+checks on the isolated candidate: 1,027 frontend tests, type check and build,
+101 Linux backend tests. No CAP15/Cockpit or independent application changes.
+
+**rasp-3mm — real Store card, 2026-11-30: owner confirmed transfer and installation.**
+The owner updated Store Server to 0.1.2 and Client to 0.1.4. Core source
+`free` now uses certificate-verified loopback HTTPS. Only the exact offer
+for Child Center 0.7.23 is exposed there; its sole recipient is `rasp-3mm`.
+Unauthenticated access was denied; the authorized metadata matched the
+published identity. From the real card, inspection verified the 95,314-byte
+ZIP, but “Add to Extensions” returned HTTP 409 after 4.5 s. A fresh review
+also returned 409 during inspection. On the producer side the refusal was
+classified as `application.host_handler / host_file_error`. The available
+evidence does not distinguish an authority refusal, executor issue or timeout.
+At the end of that first attempt: no catalog addition, no installation or grant
+changes; Core, Agent, web and previously running apps remained healthy.
+The owner subsequently added and installed the package from the real card;
+a later read-only device check confirmed the exact 0.7.23 artifact active.
+The owner confirmed the seven earlier HTTP 422s on Barsy setup were resolved
+by saving the plain service origin without a path. A subsequent read-only
+Pi check found the HTTPS binding enabled, its credential reference current,
+and Child Center active but in `review_required` after the save. Three
+`barsy_check` and five `barsy_articles` UI operation calls returned HTTP
+200 from Core; there were no `barsy_api` connector attempts or upstream HTTP
+statuses. The owner subsequently confirmed that stopping Child Center,
+reviewing access with the Barsy connector selected and starting it again
+worked, and accepted the pilot. No additional device test was run for this
+acceptance. That manual stop/review/start sequence motivated the local CAP06
+flow above; the pilot device was not changed.
+
 **C1a — an exact package proposal, independent of its producer (local; no release or deploy).**
 A Core administrator can inspect a package offered by any configured producer.
 Opening the link fetches no ZIP. On explicit inspection Core checks recipient,

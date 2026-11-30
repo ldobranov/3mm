@@ -3,6 +3,9 @@ import { useI18n } from '@/utils/i18n'
 const en = {
   setup: 'Set up and start', withoutSetup: 'Start without connection setup', reviewStart: 'Review access and startup',
   waiting: 'Connection saved. Review access before the app can use it.',
+  uiHelp: 'This package’s interface must be built before review. Building it does not start the app or give it access.',
+  prepareReview: 'Prepare interface and review access', preparingUi: 'Preparing the package interface…',
+  uiNotConfirmed: 'Interface preparation was not confirmed. Refresh to check its state. No access was approved and startup was not requested.',
   approveStart: 'Approve and start', approveRestart: 'Approve and restart',
   restartHelp: 'This app is running. Confirming restarts it briefly with the access you select. Closing does not restart it.',
   startHelp: 'Choose access for this package. Closing this review does not grant access or start the app.',
@@ -34,6 +37,9 @@ const en = {
 const bg: Record<keyof typeof en, string> = {
   setup: 'Настрой и стартирай', withoutSetup: 'Стартирай без настройка на връзки', reviewStart: 'Прегледай достъпа и стартирането',
   waiting: 'Връзката е записана. Прегледай достъпа, за да може приложението да я използва.',
+  uiHelp: 'Интерфейсът на този пакет още не е подготвен за преглед. Подготовката не стартира приложението и не му дава права.',
+  prepareReview: 'Подготви интерфейса и прегледай достъпа', preparingUi: 'Интерфейсът на пакета се подготвя…',
+  uiNotConfirmed: 'Подготовката на интерфейса не е потвърдена. Обнови, за да провериш състоянието. Не са одобрени права и не е поискан старт.',
   approveStart: 'Одобри и стартирай', approveRestart: 'Одобри и рестартирай',
   restartHelp: 'Приложението работи. При потвърждение ще се рестартира за кратко с избраните права. Затварянето не го рестартира.',
   startHelp: 'Избери правата за този пакет. Затварянето на прегледа не дава права и не стартира приложението.',

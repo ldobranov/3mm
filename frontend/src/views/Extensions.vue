@@ -532,7 +532,7 @@ const configurationFields = ref<ApplicationConfigurationField[]>([]);
 const configurationDevices = ref<ApplicationConfigurationDevice[]>([]);
 const configurationValues = ref<Record<string, string>>({});
 const configurationOriginalValues = ref<Record<string, string>>({});
-const configurationTarget = ref<{ extension: Extension; sha256: string; missingDeviceKeys: string[] } | null>(null);
+const configurationTarget = ref<{ extension: Extension; sha256: string; missingDeviceKeys: string[]; prepareUi: boolean } | null>(null);
 const configurationSaving = ref(false);
 const configurationError = ref('');
 const configurationNeedsRefresh = ref(false);
@@ -614,9 +614,13 @@ const needsPackagePreparation = (extension: Extension, sha256 = applicationPacka
 )): boolean => extension.source === 'application' && extension.is_installed
   && Boolean(sha256 && sha256 !== extension.package_sha256);
 
-const applyApplicationPackage = async (extension: Extension, sha256: string,
+const applyApplicationPackage = async (extension: Extension, sha256: string, prepareUi: boolean,
   configuration?: Record<string, string>, prepareConfiguration = false): Promise<boolean> => {
+  const build = async () => {
+    if (prepareUi) await http.post(`/api/v1/application-extensions/packages/${sha256}/prepare-ui`, {}, { timeout: 330000 });
+  };
   if (!needsPackagePreparation(extension, sha256) && !prepareConfiguration) {
+    await build();
     if (configuration) await http.post(`/api/v1/application-extensions/packages/${sha256}/activate`, { configuration });
     else await http.post(`/api/v1/application-extensions/packages/${sha256}/activate`);
     await openApplicationAccessIfNeeded(extension);
@@ -629,6 +633,7 @@ const applyApplicationPackage = async (extension: Extension, sha256: string,
     || status.installation_status !== 'disabled' || status.grant_state === 'unavailable') {
     throw new Error('Refresh the application’s current access and stopped state before preparing this selection.');
   }
+  await build();
   await http.post(`/api/v1/application-extensions/packages/${sha256}/stage`, {
     request_id: authorityRequestId(), expected_artifact_sha256: status.artifact_sha256,
     expected_revision: status.grant_record_revision, configuration: configuration || {},
@@ -668,8 +673,9 @@ const activateApplicationPackage = async (
   const fields = Array.isArray(response.data?.fields)
     ? response.data.fields as ApplicationConfigurationField[]
     : [];
+  const prepareUi = response.data?.ui_preparation_required === true;
   if (fields.length === 0) {
-    return applyApplicationPackage(extension, sha256);
+    return applyApplicationPackage(extension, sha256, prepareUi);
   }
   const missingDeviceKeys = Array.isArray(response.data?.missing_required_device_keys)
     ? fields.filter(field => field.kind === 'device' && field.required
@@ -685,7 +691,7 @@ const activateApplicationPackage = async (
       ? field.value && field.export_value ? `${field.value}/${field.export_value}` : '' : field.value || '']),
   );
   configurationOriginalValues.value = { ...configurationValues.value };
-  configurationTarget.value = { extension, sha256, missingDeviceKeys };
+  configurationTarget.value = { extension, sha256, missingDeviceKeys, prepareUi };
   configurationError.value = '';
   configurationNeedsRefresh.value = false;
   showConfigurationModal.value = true;
@@ -726,7 +732,7 @@ const confirmApplicationConfiguration = async () => {
         complete_device_configuration: true, configuration,
       }, { timeout: 12000 });
     }
-    const activated = !completing && await applyApplicationPackage(target.extension, target.sha256,
+    const activated = !completing && await applyApplicationPackage(target.extension, target.sha256, target.prepareUi,
       configuration, configurationNeedsPreparation.value);
     configurationSaving.value = false;
     cancelApplicationConfiguration();

@@ -222,6 +222,10 @@ def _inspection(manager, db, key, prepared, app):
         encryption_available = False
     return dict(module_id=prepared.module_id, artifact_sha256=prepared.sha256,
         installation_id=app.id if app else None, snapshot=snapshot,
+        # For a registered instance _prepare already verified the artifact outside
+        # the write transaction. Never build while reading or saving settings.
+        review_ui_preparation_required=(prepared.authority_prepared is not None
+            and prepared.package.compiled_ui is not None and prepared.authority_prepared.built_ui_sha256 is None),
         encryption_available=encryption_available, connectors=states,
         credentials=[{k: v for k, v in s.items() if k != 'id'} for s in credentials])
 

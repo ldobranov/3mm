@@ -14,6 +14,7 @@ const credentialLabel = ref(''), username = ref(''), password = ref(''), header 
 const action = ref<ConnectorSave['action']>('save'), confirmed = ref(false), busy = ref(false), message = ref(''), applied = ref(false)
 const pending = ref<string | null>(null)
 const rejected = ref<string | null>(null), storageFault = ref(false)
+const preparingUi = ref(false)
 const pendingKey = `3mm.connector-settings.pending:${props.packageSha}`
 let disposed = false
 const connector = computed(() => data.value?.connectors.find(c => c.connector_id === connectorId.value))
@@ -29,7 +30,7 @@ const canConfirm = computed(() => !busy.value && !pending.value && !storageFault
     && (connector.value.authentication !== 'basic' || !!username.value.trim())
     && (connector.value.authentication !== 'api_key' || /^x-[a-z0-9-]+$/i.test(header.value))))
 const errorLabels = { access_denied: 'actor', invalid_request: 'invalid', conflict: 'stale',
-  unavailable: 'failed', unconfirmed: 'uncertain', stop_required: 'stopFirst' } as const
+  unavailable: 'failed', unconfirmed: 'uncertain', stop_required: 'stopFirst', ui_not_confirmed: 'uiNotConfirmed' } as const
 const errorLabel = computed(() => errorLabels[message.value as keyof typeof errorLabels] ?? 'failed')
 
 function clearCredential() { username.value = ''; password.value = ''; credentialLabel.value = ''; header.value = 'X-API-Key' }
@@ -150,6 +151,24 @@ async function save() {
   } finally { request.credential = undefined; if (!disposed) busy.value = false }
 }
 function close() { if (!busy.value) { clearCredential(); emit('close') } }
+async function reviewStart() {
+  const saved = data.value, binding = connector.value
+  if (!saved || !binding || binding.state !== 'configured' || binding.authority === 'granted' ||
+      busy.value || pending.value || storageFault.value) return
+  if (!saved.review_ui_preparation_required) { emit('reviewStart', saved.module_id); return }
+  busy.value = true; preparingUi.value = true; message.value = ''
+  try {
+    await client.prepareUi()
+    if (disposed) return
+    const current = await client.inspect()
+    if (disposed) return
+    if (current.module_id !== saved.module_id || current.installation_id !== saved.installation_id ||
+        current.snapshot !== saved.snapshot || current.review_ui_preparation_required) throw new Error()
+    emit('reviewStart', current.module_id)
+  } catch {
+    if (!disposed) { clearCredential(); data.value = null; message.value = 'ui_not_confirmed' }
+  } finally { if (!disposed) { busy.value = false; preparingUi.value = false } }
+}
 onMounted(async () => {
   try {
     const saved = sessionStorage.getItem(pendingKey)
@@ -171,7 +190,7 @@ onBeforeUnmount(() => { disposed = true; clearCredential() })
     <div class="ui-stack connector-settings-body">
       <p class="connector-app-name">{{ name }}</p>
       <p class="ui-help">{{ label('help') }}</p>
-      <p v-if="busy" role="status">{{ label('loading') }}</p>
+      <p v-if="busy" role="status">{{ label(preparingUi ? 'preparingUi' : 'loading') }}</p>
       <p v-if="message" class="connector-error" role="alert">{{ label(errorLabel) }}</p>
       <p v-if="applied" class="connector-saved" role="status">{{ label('applied') }}</p>
       <p v-if="storageFault" class="connector-error" role="alert">{{ label('storage') }}</p>
@@ -188,7 +207,8 @@ onBeforeUnmount(() => { disposed = true; clearCredential() })
         <p role="status">{{ label(connector.state) }} · {{ connector.authentication }}</p>
         <div v-if="connector.state === 'configured' && connector.authority !== 'granted' && action === 'save'" class="ui-section">
           <p>{{ label('waiting') }}</p>
-          <UiButton :disabled="busy || storageFault" class="connector-review-start" @click="emit('reviewStart', data.module_id)">{{ label('reviewStart') }}</UiButton>
+          <p v-if="data.review_ui_preparation_required">{{ label('uiHelp') }}</p>
+          <UiButton :disabled="busy || storageFault" class="connector-review-start" @click="reviewStart">{{ label(data.review_ui_preparation_required ? 'prepareReview' : 'reviewStart') }}</UiButton>
         </div>
         <p class="ui-help">{{ label('path') }}: <code>{{ connector.path_prefix }}</code> · {{ connector.allowed_schemes.join(', ') }}</p>
         <p v-if="!data.encryption_available && connector.authentication !== 'none'" class="connector-error" role="alert">{{ label('key') }}</p>

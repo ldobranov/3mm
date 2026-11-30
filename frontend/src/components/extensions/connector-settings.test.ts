@@ -12,6 +12,13 @@ it('projects only redacted credential metadata, rejecting foreign artifacts', ()
   expect(JSON.stringify(readConnectorSettings(value, settingsSha))).not.toContain('must-not-return')
   expect(() => readConnectorSettings(value, 'c'.repeat(64))).toThrow('unavailable')
 })
+it('prepares only the pinned package and rejects a success reply for different bytes without replay', async () => {
+  const send = vi.spyOn(axios, 'request').mockResolvedValue({data:{sha256:'b'.repeat(64)}})
+  await expect(createConnectorSettingsClient(settingsSha).prepareUi()).rejects.toThrow()
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0][0]).toMatchObject({ method:'POST', data:{},
+    url:'https://core.example/api/v1/application-extensions/packages/'+settingsSha+'/prepare-ui' })
+})
 it('performs exactly one mutation with no refresh/replay and exposes only redacted errors', async () => {
   const send = vi.spyOn(axios, 'request').mockRejectedValue({ isAxiosError: true,
     config: { data: { credential: { password: 'private-password' } } }, response: { status: 500, data: 'private-password' } })

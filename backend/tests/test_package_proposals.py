@@ -33,6 +33,99 @@ def offer(tmp_path, monkeypatch):
 
 
 url = '/api/v1/modules/proposal-sources/pilot/job-42/inspect'
+register = url.replace('/inspect', '/register')
+
+
+@pytest.mark.parametrize('scenario', ['add_twice', 'withdrawn', 'changed_metadata', 'changed_zip',
+                                      'different_offer', 'expired', 'source_rotated', 'actor', 'no_review', 'collision'])
+def test_registers_only_current_admins_exact_review_without_lifecycle(api, offer, monkeypatch, scenario):
+    from backend.db.module import ApplicationExtensionInstallation, ModuleInstallation
+    from backend.db.user import User
+    item, blob, path, policy = offer
+    uploads = path.parent / 'uploads'
+    monkeypatch.setattr(artifact_api, 'get_settings', lambda: SimpleNamespace(backend=SimpleNamespace(uploads_dir=uploads)))
+    monkeypatch.setattr(artifact_api, 'compile_ui_package', lambda *_: pytest.fail('Registration compiled an interface'))
+    phase, reads = 'review', []
+    async def fetch(source, ref, mime, limit):
+        reads.append(mime)
+        if mime == 'application/zip':
+            return blob + b'!' if phase == 'register' and scenario == 'changed_zip' else blob
+        if phase == 'register':
+            if scenario == 'withdrawn' and len(reads) == 3:
+                raise r.refused(403, 'Recipient access withdrawn')
+            if scenario == 'changed_metadata':
+                return json.dumps(dict(item, version='3.0.0')).encode()
+        return json.dumps(item).encode()
+    monkeypatch.setattr(r, 'fetch', fetch)
+    headers = {'Authorization':api.headers()['Authorization']}
+    def post(endpoint, body, hdr=headers):
+        return api.client.post(endpoint, json=body, headers=hdr)
+    assert post(register, {'selected':item}, {}).status_code == 401
+    assert post(register, {'selected':item}, {'Authorization':api.headers(2)['Authorization']}).status_code == 403
+    review = post(url, item)
+    assert review.status_code == 200, review.text
+    token = review.headers['x-3mm-package-review']
+    body = {'selected':item, 'review_receipt':token}
+    phase = 'register'; reads.clear()
+    endpoint = register
+    if scenario == 'different_offer': endpoint = register.replace('job-42', 'other-offer')
+    if scenario == 'expired':
+        monkeypatch.setattr(r, 'time', SimpleNamespace(time=lambda: int(token.split('.')[0])+1))
+    if scenario == 'source_rotated':
+        policy['sources']['pilot']['token']='c'*64; path.write_text(json.dumps(policy))
+    if scenario == 'actor':
+        api.db.get(User,1).role='user';api.db.commit()
+    if scenario == 'no_review': body.pop('review_receipt')
+    if scenario == 'collision':
+        api.db.add(ModulePackage(**dict(item,sha256='d'*64),manifest={},file_path='unrelated',registrations=[]))
+        api.db.commit()
+    response = post(endpoint,body)
+    if scenario == 'add_twice':
+        assert response.status_code == 200 and response.json()==item, response.text
+        assert post(endpoint,body).json()==item
+        assert post(url,item).json()['catalog']['status']=='exact_artifact'
+        assert len(list(api.db.scalars(select(ModulePackage))))==1
+        assert (uploads/'modules'/(item['sha256']+'.zip')).read_bytes()==blob
+    else:
+        assert response.status_code=={'withdrawn':403,'actor':403,'no_review':422}.get(scenario,409), response.text
+        if scenario in ('expired','different_offer','actor','source_rotated','no_review'): assert not reads
+        assert not uploads.exists()
+        assert api.db.scalar(select(ModulePackage).where(ModulePackage.sha256==item['sha256'])) is None
+    assert api.db.scalar(select(ApplicationExtensionInstallation)) is None
+    assert api.db.scalar(select(ModuleInstallation)) is None
+
+
+def test_deferred_ui_build_is_separate_and_authenticates_exact_package(api, offer, monkeypatch):
+    from pathlib import Path
+    from backend.applications.management import api as apps
+    from backend.db.module import ApplicationExtensionInstallation
+    item, blob, path, _ = offer
+    monkeypatch.setenv('COMPILED_UI_ARTIFACTS_DIR', str(path.parent/'builds'))
+    target = path.parent/'uploads'
+    monkeypatch.setattr(artifact_api, 'get_settings', lambda: SimpleNamespace(backend=SimpleNamespace(uploads_dir=target)))
+    async def fetch(source, ref, mime, limit):
+        return json.dumps(item).encode() if mime=='application/json' else blob
+    monkeypatch.setattr(r,'fetch',fetch)
+    api.app.include_router(apps.router)
+    headers={'Authorization':api.headers()['Authorization']}
+    ticket=api.client.post(url,json=item,headers=headers).headers['x-3mm-package-review']
+    assert api.client.post(register,json={'selected':item,'review_receipt':ticket},headers=headers).status_code==200
+    base='/api/v1/application-extensions/packages/'+item['sha256']
+    assert api.client.get(base+'/configuration',headers=headers).json()['ui_preparation_required'] is True
+    compiled=[]
+    def build(data, validated):
+        assert data==blob and validated.sha256==item['sha256']
+        compiled.append(validated.sha256)
+        (path.parent/'builds'/item['module_id']/item['version']/item['sha256']).mkdir(parents=True)
+    monkeypatch.setattr(apps.compiled_ui,'compile_ui_package',build)
+    assert api.client.post(base+'/prepare-ui').status_code==401
+    assert api.client.post(base+'/prepare-ui',headers=api.headers(2)).status_code==403
+    assert not compiled
+    assert api.client.post(base+'/prepare-ui',headers=headers).json()=={'sha256':item['sha256']}
+    assert api.client.get(base+'/configuration',headers=headers).json()['ui_preparation_required'] is False
+    row=api.db.scalar(select(ModulePackage));Path(row.file_path).write_bytes(blob+b'!')
+    assert api.client.post(base+'/prepare-ui',headers=headers).status_code==422
+    assert compiled==[item['sha256']] and api.db.scalar(select(ApplicationExtensionInstallation)) is None
 
 
 def test_same_inspection_contract_for_non_application(api, offer, monkeypatch):

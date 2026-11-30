@@ -3,7 +3,12 @@
     "title": "Review a proposed package",
     "loading": "Checking the source…",
     "invalid": "Invalid proposal or unavailable source. Nothing was installed.",
-    "source": "Configured source"
+    "source": "Configured source",
+    "add": "Add to Extensions",
+    "addHelp": "Saves the reviewed archive only. It does not build, activate or approve access.",
+    "added": "Package added. You can continue in Extensions.",
+    "openExtensions": "Go to Extensions",
+    "unconfirmed": "Adding the package was not confirmed. Inspect again to check Extensions."
   },
   "agentModules": {
     "title": "Agent modules and hardware providers",

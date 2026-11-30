@@ -238,9 +238,10 @@ describe('Extensions management workflow', () => {
     },
   )
 
-  it('shows and activates a staged application extension', async () => {
+  it.each([false, true])('only prepares a missing UI on explicit installation (missing: %s)', async missing => {
     const packageSha = 'c'.repeat(64)
     http.get.mockImplementation((url: string) => {
+      if (url.endsWith('/configuration')) return Promise.resolve({data:{fields:[], ui_preparation_required:missing}})
       if (url === '/api/v1/runtime-extensions/catalog') {
         return Promise.resolve({ data: [oldRuntimeFixture] })
       }
@@ -274,6 +275,7 @@ describe('Extensions management workflow', () => {
     expect(card!.text()).toContain('Application')
     expect(card!.text()).toContain('staged')
     expect(card!.text()).toContain('Delete package')
+    expect(http.post.mock.calls.some(([url]) => url.endsWith('/prepare-ui'))).toBe(false)
 
     const activate = card!.findAll('button')
       .find(button => button.text() === 'Install and activate')
@@ -281,6 +283,8 @@ describe('Extensions management workflow', () => {
     await activate!.trigger('click')
     await flushPromises()
 
+    expect(http.post.mock.calls.map(([url]) => url).filter(url => url.endsWith('/prepare-ui') || url.endsWith('/activate')))
+      .toEqual((missing ? ['prepare-ui','activate'] : ['activate']).map(action => `/api/v1/application-extensions/packages/${packageSha}/${action}`))
     expect(http.post).toHaveBeenCalledWith(
       `/api/v1/application-extensions/packages/${packageSha}/activate`
     )

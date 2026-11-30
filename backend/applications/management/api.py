@@ -54,6 +54,9 @@ from backend.applications.management.configuration import (
     resolve_device_selection, require_available_device_bindings,
 )
 from backend.artifacts.packages import ModulePackageError
+from backend.artifacts import compiled_ui
+from backend.artifacts.admission import package_store_slot
+from backend.artifacts.packages import MAX_PACKAGE_BYTES, validate_module_package
 from backend.artifacts.code_scope import code_verification_scope
 from deployment import service_resources as application_resources
 from backend.system.diagnostics.operations import authority_diagnostic_scope, authority_failure_span
@@ -718,6 +721,35 @@ def application_package_requirements(sha256: str, response: Response,
         'version': definition.version, **inspect_platform_requirements(definition).model_dump(mode='json')}
 
 
+def _needs_ui_build(package):
+    return ((package.manifest.get("entrypoints") or {}).get("ui") == "compiled-ui.json"
+            and not (compiled_ui.compiled_artifacts_dir() / package.module_id / package.version / package.sha256).is_dir())
+
+
+@router.post("/packages/{sha256}/prepare-ui")
+def prepare_registered_application_ui(sha256: str, _admin: User = Depends(require_admin),
+                                     db: Session = Depends(get_db)):
+    """Explicit later Extensions action; never invoked by offer inspection or registration."""
+    with package_store_slot():
+        package = db.scalar(select(ModulePackage).where(ModulePackage.sha256 == sha256))
+        if package is None:
+            raise HTTPException(404, "Application package was not found")
+        archive = Path(package.file_path)
+        identity = (package.module_id, package.version, package.sha256)
+        db.rollback()  # no catalog or authority lock while reading/building the UI
+        try:
+            with archive.open("rb") as src:
+                blob = src.read(MAX_PACKAGE_BYTES + 1)
+            validated = validate_module_package(blob)
+            if (validated.application_extension is None or validated.compiled_ui is None
+                    or (validated.manifest.module_id, validated.manifest.version, validated.sha256) != identity):
+                raise ValueError("Application interface identity changed")
+            compiled_ui.compile_ui_package(blob, validated)
+        except (ValueError, OSError, compiled_ui.CompiledUiBuildError):
+            raise HTTPException(422, "Could not prepare the registered application interface") from None
+    return {"sha256": sha256}
+
+
 @router.get("/packages/{sha256}/configuration")
 def application_package_configuration(
     sha256: str,
@@ -771,6 +803,7 @@ def application_package_configuration(
         and installation.active_version is None and installation.status == "disabled"
         and not installation.enabled and installation.authority_mode == "review_required"
     ) else []
+    needs_ui_build = _needs_ui_build(package)
     if definition.query_dependencies:
         from backend.applications.queries.configuration import configuration_fields
         engine = db.get_bind().engine
@@ -781,6 +814,7 @@ def application_package_configuration(
         "version": version,
         "fields": fields,
         "missing_required_device_keys": missing_device_keys,
+        "ui_preparation_required": needs_ui_build,
         "command_bindings": [{
             "binding_id": item.binding_id,
             "target_device_config_key": item.target_device_config_key,
