@@ -89,6 +89,29 @@ def assert_same_consent(before, after):
     assert resumed == original
 
 
+def test_reviewed_start_consumes_only_the_current_admin_approval(managed_installed, monkeypatch):
+    from backend.db.base import Base
+    from backend.tests.test_application_consent import allow, preview
+
+    state = managed_installed
+    Base.metadata.create_all(state.engine)
+    receipt = allow(state, preview(state))
+    revision = receipt["grant_record_revision"]
+    calls = []
+    url = BASE + "/packages/" + state.validated.sha256 + "/activate"
+    with client(state, monkeypatch, calls.append) as http:
+        before = stored(state)
+        for body in ({"consent_revision": "0" * 32},
+                     {"consent_revision": revision, "configuration": {}}):
+            assert http.post(url, json=body).status_code == 409
+            assert stored(state) == before and not calls
+        assert http.post(url, json={"consent_revision": revision}).status_code == 200
+        assert calls == ["activating"]
+        assert state.manager.inspect(1)["grant_effective"]
+        assert http.post(url, json={"consent_revision": revision}).status_code == 409
+        assert calls == ["activating"]
+
+
 def test_disable_enable_preserves_exact_saved_consent_and_invalidates_commands(managed_installed, monkeypatch):
     state = managed_installed
     activate_grant(state)

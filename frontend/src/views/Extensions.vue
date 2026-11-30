@@ -127,7 +127,7 @@
                      : needsPackagePreparation(ext)
                        ? versionLabel('prepare')
                      : ext.source === 'application' && !ext.is_installed
-                       ? t('extensions.installApplication', 'Install and activate')
+                       ? connectorSettingsSha(ext) ? connectorLabel('withoutSetup') : t('extensions.installApplication', 'Install and activate')
                        : t('extensions.activateVersion', 'Activate version') }}
                  </UiButton>
                </div>
@@ -154,10 +154,10 @@
                    <UiButton v-if="isAdmin && ext.source === 'application' && ext.is_installed && hasKiosk(ext)"
                      :disabled="operationBusy !== null" @click="kioskTarget = ext">{{ kioskLabel('terminals') }}</UiButton>
                    <UiButton v-if="isAdmin && ext.source === 'application' && ext.can_manage && connectorSettingsSha(ext)"
-                     class="application-settings-btn" :disabled="operationBusy !== null || (ext.is_installed && connectorSettingsSha(ext) !== ext.package_sha256)" :aria-label="connectorLabel('title')"
-                     :title="connectorLabel('title')"
+                     class="application-settings-btn" :disabled="operationBusy !== null || (ext.is_installed && connectorSettingsSha(ext) !== ext.package_sha256)"
+                     :variant="ext.is_enabled ? 'secondary' : 'primary'"
                      @click="connectorSettingsTarget = { name: ext.name, packageSha: connectorSettingsSha(ext)! }">
-                     <span aria-hidden="true">⚙</span>
+                     <span aria-hidden="true">⚙</span> {{ ext.is_enabled ? connectorLabel('title') : connectorLabel('setup') }}
                    </UiButton>
                    <UiButton v-if="isAdmin && ext.source === 'application' && ext.is_installed && ext.can_manage"
                      class="authority-manage-btn" :disabled="operationBusy !== null"
@@ -220,6 +220,7 @@
       @close="limitsTarget = null" />
     <ApplicationAuthorityDialog v-if="isAdmin && authorityTarget" :key="authorityTarget.moduleId"
       :module-id="authorityTarget.moduleId" :name="authorityTarget.name" :inspect-first="authorityTarget.inspectFirst"
+      :start-reviewed-sha="authorityTarget.startReviewedSha"
       @close="authorityTarget = null" @changed="loadExtensions" @review-recovery-required="reviewRecovery?.refresh()"
       @configure-connection="openMissingConnection" />
     <ApplicationRecoveryDialog v-if="isAdmin && recoveryTarget" :key="recoveryTarget.id"
@@ -231,7 +232,7 @@
       @close="commandResourceTarget = null" @changed="loadExtensions" />
     <ApplicationConnectorSettingsDialog v-if="isAdmin && connectorSettingsTarget" :key="connectorSettingsTarget.packageSha"
       :package-sha="connectorSettingsTarget.packageSha" :name="connectorSettingsTarget.name" :initial-connector="connectorSettingsTarget.connector"
-      @close="closeConnectorSettings" @changed="loadExtensions" />
+      @close="closeConnectorSettings" @changed="loadExtensions" @review-start="reviewConnectorStartup" />
 
     <!-- Application installation configuration -->
     <UiDialog v-if="showConfigurationModal" :open="showConfigurationModal"
@@ -383,7 +384,7 @@ const router = useRouter();
 const label = useUiLabels();
 const authorityLabel = useAuthorityLabels();
 const limitsTarget = ref<Extension | null>(null);
-const authorityTarget = ref<{ moduleId: string; name: string; inspectFirst?: boolean } | null>(null);
+const authorityTarget = ref<{ moduleId: string; name: string; inspectFirst?: boolean; startReviewedSha?: string } | null>(null);
 const reviewRecovery = ref<InstanceType<typeof ApplicationReviewRecovery> | null>(null);
 const commandResourceLabel = useCommandResourceLabels();
 const commandResourceTarget = ref<{ moduleId: string; name: string; packageSha: string } | null>(null);
@@ -393,6 +394,12 @@ function openMissingConnection(id: string, sha: string) {
   if (!target || !isAdmin.value) return;
   connectorSettingsTarget.value = { name: target.name, packageSha: sha, connector: id, reviewModule: target.moduleId };
   authorityTarget.value = null;
+}
+function reviewConnectorStartup(moduleId: string) {
+  const target = connectorSettingsTarget.value;
+  if (!target || !isAdmin.value) return;
+  connectorSettingsTarget.value = null;
+  authorityTarget.value = { name: target.name, moduleId, startReviewedSha: target.packageSha };
 }
 function closeConnectorSettings() {
   const target = connectorSettingsTarget.value;

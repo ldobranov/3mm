@@ -1,9 +1,20 @@
 # Current working state
 
-Updated: 2026-11-29. For older decisions, see the [history through November 25](WORKING_STATE_HISTORY_2026-11-25.md)
+Updated: 2026-11-30. For older decisions, see the [history through November 25](WORKING_STATE_HISTORY_2026-11-25.md)
 and the [November 26 handoff](https://github.com/ldobranov/3mm/blob/8d3ecdb1d2dfad430892bc45680fd3b80b02758f/docs/WORKING_STATE.md).
 
 ## Active task and next result
+
+**CAP06 — connection setup and reviewed startup (local, not deployed).**
+From the Extensions card an administrator can configure a connector before the first
+start, review its destination and declared access, and explicitly approve and start
+the package. Editing a running connection withdraws its old approval; saving or
+closing the review does not restart the process. Only a confirmed approval for the
+same package can trigger the guided start or restart. A lost response is not retried.
+On a private, loopback-only Debian installation with Child Center 0.7.23, declining
+left the first installation disabled. Changing the active connection and declining
+kept the same process without effective access. Approval restarted it with effective
+access; a stale approval returned 409 without another restart. No live upstream was used.
 
 **C1a — an exact package proposal, independent of its producer (local; no release or deploy).**
 A Core administrator can inspect a package offered by any configured producer.

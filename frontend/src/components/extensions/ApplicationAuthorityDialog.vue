@@ -10,8 +10,9 @@ import { authorityRequestId, readAuthorityStatus, type AuthorityStatus } from '.
 import { readConsentPreview, readConsentResult, type ApplicationConsentPreview } from './application-consent'
 import { useRecoveryLabels } from './recovery-labels'
 import { useConnectorSettingsLabels } from './connector-settings-labels'
+import { approveAndStart } from './reviewed-start'
 
-const props = defineProps<{ moduleId: string; name: string; inspectFirst?: boolean }>()
+const props = defineProps<{ moduleId: string; name: string; inspectFirst?: boolean; startReviewedSha?: string }>()
 const emit = defineEmits<{ close: []; changed: []; reviewRecoveryRequired: []; configureConnection: [id: string, sha: string] }>()
 const connectorLabel = useConnectorSettingsLabels()
 const missingConnection = ref<{ id: string; sha: string } | null>(null)
@@ -19,6 +20,12 @@ const label = useAuthorityLabels()
 const recoveryLabel = useRecoveryLabels()
 const base = `/api/v1/application-extensions/${encodeURIComponent(props.moduleId)}/authority`
 const preview = ref<ApplicationConsentPreview | null>(null)
+const startResult = ref<'' | 'started' | 'startUnknown' | 'accessNotEffective'>('')
+const connections = computed(() => (preview.value?.resources.connectors ?? []).flatMap(item => {
+  const c = item as { declaration?: { connector_id?: string; supports_mutations?: boolean }; stored?: { destination_origin?: string } }
+  return c?.declaration?.connector_id && c.stored?.destination_origin
+    ? [{ id: c.declaration.connector_id, origin: c.stored.destination_origin, writes: c.declaration.supports_mutations === true }] : []
+}))
 const status = ref<AuthorityStatus | null>(null)
 const selected = ref<string[]>([]), selectedUser = ref<string[]>([])
 const busy = ref(false), confirmRevoke = ref(false)
@@ -35,7 +42,8 @@ const dirty = computed(() => !!preview.value && (!same(selected.value, preview.v
 const relationalPair = computed(() => preview.value?.scopes.includes('storage:relational_read') === true
   && preview.value.scopes.includes('storage:relational_write')
   && preview.value.resources.relational?.some(item => item.declaration.mode === 'read_write') === true)
-const canAllow = computed(() => !!preview.value && !busy.value && !expired.value && (!preview.value.access_saved || dirty.value))
+const canAllow = computed(() => !!preview.value && !busy.value && !expired.value &&
+  (!preview.value.access_saved || dirty.value || !!props.startReviewedSha))
 const canRevoke = computed(() => status.value?.grant_state === 'active' && !!status.value.grant_record_revision && !busy.value)
 const savedLabel = computed(() => !preview.value?.access_saved ? 'consentNeeded'
   : !preview.value.installation_enabled ? 'inactive' : 'consentSaved')
@@ -66,6 +74,7 @@ async function load(current: number) {
   const response = await http.post(base + '/consent/preview', { request_id: authorityRequestId() }, { timeout: 12000 })
   const value = readConsentPreview(response.data, props.moduleId)
   if (current !== generation) return
+  if (props.startReviewedSha && value.artifact_sha256 !== props.startReviewedSha) throw new Error('Changed package')
   preview.value = value; selected.value = [...value.selected_scopes]; selectedUser.value = [...value.selected_user_permissions]
   deadline = started + value.expires_in_seconds * 1000; now.value = Date.now()
   status.value = null
@@ -105,6 +114,15 @@ async function allow() {
   const current = generation
   let saved = false
   try {
+    if (props.startReviewedSha) {
+      const effective = await approveAndStart(value, { request_id: authorityRequestId(), scopes: [...selected.value],
+        user_permissions: [...selectedUser.value] }, () => generation === current, () => { saved = true })
+      if (current === generation) {
+        startResult.value = effective ? 'started' : 'accessNotEffective'; preview.value = null; status.value = null
+        window.dispatchEvent(new Event('menu-refresh')); emit('changed')
+      }
+      return
+    }
     const response = await http.post(base + '/consent/allow', { request_id: authorityRequestId(), preview_id: value.preview_id,
       expected_revision: value.revision, fingerprint: value.fingerprint, scopes: [...selected.value],
       user_permissions: [...selectedUser.value], accept_native_code: true }, { timeout: 30000 })
@@ -117,7 +135,11 @@ async function allow() {
     viewing.value = !!props.inspectFirst
     await load(current)
   } catch (cause) {
-    if (current === generation) { preview.value = null; status.value = null; error.value = saved ? 'consentUnavailable' : failure(cause, true) }
+    if (current === generation) {
+      preview.value = null; status.value = null
+      if (saved && props.startReviewedSha) { startResult.value = 'startUnknown'; emit('changed') }
+      else error.value = saved ? 'consentUnavailable' : failure(cause, true)
+    }
   } finally { if (current === generation) busy.value = false }
 }
 async function revoke() {
@@ -190,9 +212,18 @@ function prepareChanges() {
       </section>
       <p v-if="error" class="authority-error" role="alert">{{ error === 'keyRecoveryRequired' ? recoveryLabel(error) : label(error) }}</p>
       <p v-if="notice" class="authority-notice" role="status">{{ label(notice) }}</p>
+      <p v-if="startResult" role="status">{{ connectorLabel(startResult) }}</p>
       <p v-if="busy" class="ui-help" role="status">{{ label('consentLoading') }}</p>
       <p v-if="viewing && status" class="authority-status" role="status">{{ label(status.mode === 'compatibility' ? 'compatAccess' : status.grant_effective ? 'effective' : status.grant_state === 'unavailable' ? 'statusOnly' : 'stale') }}</p>
       <template v-if="preview">
+        <section v-if="startReviewedSha" class="ui-section ui-stack">
+          <p>{{ connectorLabel(preview.installation_enabled ? 'restartHelp' : 'startHelp') }}</p>
+          <label v-for="c in connections" :key="c.id" class="ui-check">
+            <input type="checkbox" :value="'connector:' + c.id" :checked="selected.includes('connector:' + c.id)"
+              :disabled="busy || expired" @change="choose('connector:' + c.id, $event)" />
+            <span>{{ c.id }} · {{ c.origin }} · {{ connectorLabel(c.writes ? 'readWrite' : 'readOnly') }}</span>
+          </label>
+        </section>
         <p class="authority-status" role="status">{{ label(savedLabel) }}</p>
         <p v-if="runtimeUnavailable" class="ui-help authority-runtime">{{ label('consentRuntime') }}</p>
         <section v-if="hostSessions.length" class="ui-section ui-stack authority-host" role="note">
@@ -244,7 +275,7 @@ function prepareChanges() {
           <div class="authority-choices ui-stack">
             <h4>{{ label('consentServicePermissions') }}</h4>
             <p v-if="relationalPair" class="ui-help authority-relational-profile">{{ label('consentRelationalProfile') }}</p>
-            <label v-for="scope in preview.scopes.filter(item => !item.startsWith('query:'))" :key="scope" class="ui-check authority-scope-choice">
+            <label v-for="scope in preview.scopes.filter(item => !item.startsWith('query:') && !(startReviewedSha && connections.some(c => item === 'connector:' + c.id)))" :key="scope" class="ui-check authority-scope-choice">
               <input type="checkbox" :value="scope" :checked="selected.includes(scope)" :disabled="busy || expired" @change="choose(scope, $event)" />
               <span>{{ scopeName(scope) }}</span>
             </label>
@@ -276,11 +307,11 @@ function prepareChanges() {
         <UiButton :disabled="busy" @click="confirmRevoke = false">{{ label('cancel') }}</UiButton>
         <UiButton variant="danger" :disabled="!canRevoke" @click="revoke">{{ label('confirmRevoke') }}</UiButton>
       </template>
-      <template v-else>
+      <template v-else-if="!startResult">
         <UiButton :disabled="busy" @click="refresh">{{ label(viewing ? 'refresh' : 'prepareAgain') }}</UiButton>
         <UiButton v-if="!viewing && canRevoke" variant="danger" @click="confirmRevoke = true">{{ label('revoke') }}</UiButton>
         <UiButton v-if="viewing" variant="primary" :disabled="busy" @click="prepareChanges">{{ label('prepareChanges') }}</UiButton>
-        <UiButton v-else variant="primary" :disabled="!canAllow" :loading="busy" @click="allow">{{ label('consentAllow') }}</UiButton>
+        <UiButton v-else variant="primary" :disabled="!canAllow" :loading="busy" @click="allow">{{ startReviewedSha ? connectorLabel(preview?.installation_enabled ? 'approveRestart' : 'approveStart') : label('consentAllow') }}</UiButton>
       </template>
     </template>
   </UiDialog>

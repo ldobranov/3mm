@@ -7,7 +7,7 @@ import { createConnectorSettingsClient, ConnectorSettingsError, type ConnectorSe
 import { useConnectorSettingsLabels } from './connector-settings-labels'
 
 const props = defineProps<{ packageSha: string; name: string; initialConnector?: string }>()
-const emit = defineEmits<{ close: []; changed: [] }>()
+const emit = defineEmits<{ close: []; changed: []; reviewStart: [moduleId: string] }>()
 const label = useConnectorSettingsLabels(), client = createConnectorSettingsClient(props.packageSha)
 const data = ref<ConnectorSettings | null>(null), connectorId = ref(props.initialConnector ?? ''), origin = ref(''), mode = ref('create'), secretRef = ref('')
 const credentialLabel = ref(''), username = ref(''), password = ref(''), header = ref('X-API-Key')
@@ -186,6 +186,10 @@ onBeforeUnmount(() => { disposed = true; clearCredential() })
           </select>
         </label>
         <p role="status">{{ label(connector.state) }} · {{ connector.authentication }}</p>
+        <div v-if="connector.state === 'configured' && connector.authority !== 'granted' && action === 'save'" class="ui-section">
+          <p>{{ label('waiting') }}</p>
+          <UiButton :disabled="busy || storageFault" class="connector-review-start" @click="emit('reviewStart', data.module_id)">{{ label('reviewStart') }}</UiButton>
+        </div>
         <p class="ui-help">{{ label('path') }}: <code>{{ connector.path_prefix }}</code> · {{ connector.allowed_schemes.join(', ') }}</p>
         <p v-if="!data.encryption_available && connector.authentication !== 'none'" class="connector-error" role="alert">{{ label('key') }}</p>
         <form class="ui-stack" autocomplete="off" @submit.prevent="save">

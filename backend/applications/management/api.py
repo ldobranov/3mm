@@ -116,6 +116,9 @@ class ApplicationInstallationCatalogResponse(ApplicationInstallationResponse):
 
 class ApplicationActivationRequest(BaseModel):
     configuration: dict[str, object] | None = None
+    # Guided setup can consume only the exact human approval just returned,
+    # never an older, replaced or revoked grant on the same package.
+    consent_revision: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
 
     model_config = ConfigDict(extra="forbid")
 
@@ -887,6 +890,13 @@ def activate_application_extension(
     consent = prepare_lifecycle_consent(db.get_bind().engine, expected)
     with _activation_authority(db, expected, sha256, resolved_configuration, guard) as key, _lifecycle_write(db, expected_guard=guard) as authority:
         saved_consent = consent.capture(db, key)
+        if request and request.consent_revision is not None and (
+            request.configuration is not None or saved_consent is None
+            or saved_consent.grant['revision'] != request.consent_revision
+            or saved_consent.grant['data'].get('actor_user_id') != actor_id
+            or installation is None or installation.status not in ('disabled', 'active')
+        ):
+            raise HTTPException(409, "Refresh application access before starting")
         package = db.get(ModulePackage, package_id, populate_existing=True)
         if package is None or _package_state(package) != candidate:
             authority.reject()

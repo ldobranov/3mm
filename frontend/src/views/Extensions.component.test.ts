@@ -187,7 +187,10 @@ describe('Extensions management workflow', () => {
       ] : [] }))
     const wrapper = await mountView()
     expect(wrapper.findAll('.application-settings-btn')).toHaveLength(visible ? 1 : 0)
-    if (visible) expect(wrapper.get('.application-settings-btn').attributes('aria-label')).toBe('Application settings')
+    if (visible) {
+      expect(wrapper.get('.application-settings-btn').text()).toContain('Set up and start')
+      expect(wrapper.text()).toContain('Start without connection setup')
+    }
     expect(http.post).not.toHaveBeenCalled()
   })
   it('keeps the Core settings draft mounted when the Extensions language changes', async () => {
