@@ -5,7 +5,11 @@ and the [November 26 handoff](https://github.com/ldobranov/3mm/blob/8d3ecdb1d2df
 
 ## Active task and next result
 
-**CAP06 — connection setup and reviewed startup (local, not deployed).**
+**0.3.22 release scope:** CAP06 and package proposals (C1a/C1b) were integrated
+at `f338cf7`; [CI #258](https://github.com/ldobranov/3mm/actions/runs/46367928151) passed.
+CAP15/Cockpit is excluded. The next product check is the independent Monitor pilot below.
+
+**CAP06 — connection setup and reviewed startup.**
 From the Extensions card an administrator can configure a connector before the first
 start, review its destination and declared access, and explicitly approve and start
 the package. Editing a running connection withdraws its old approval; saving or
@@ -16,7 +20,7 @@ left the first installation disabled. Changing the active connection and declini
 kept the same process without effective access. Approval restarted it with effective
 access; a stale approval returned 409 without another restart. No live upstream was used.
 
-**C1b — explicitly add a reviewed proposal to Extensions (local candidate).**
+**C1b — explicitly add a reviewed proposal to Extensions.**
 C1a is separately committed at `329ccd2`. C1b uses the same producer contract
 and an expiring review receipt bound to the authenticated admin/session, source,
 offer and exact archive. Registration rechecks recipient access and integrity
@@ -55,8 +59,7 @@ inspection returned 403; both left the catalog, archives, installs and grants
 unchanged. No changes to either Store project, Child Center or rasp-3mm.
 Checks: frontend 129 passed plus type check and production build; backend 97
 passed on Windows, and 44 passed in an overlapping Linux group which included
-the four POSIX-only link tests. Next: review C1b as a separate commit; no push,
-release or device deployment is part of this handoff.
+the four POSIX-only link tests. The checks above did not deploy to a device.
 
 **rasp-3mm — C1a/C1b-only test deployment (no new public release):** the
 standard immutable Core installer activated `local-9503bb956e22c1b49ab098fc`,
@@ -181,6 +184,15 @@ the required CoinGecko address did not grant its use. The copy was stopped;
 this run used neither the Pi nor hardware interfaces. Future installs select
 the latest stable tag once; repeat this walkthrough for a new release before
 calling that version verified.
+
+**Next: one independent pilot participant (not yet accepted).** Start with the
+[Standalone walkthrough](INSTALLATION_GUIDE.md#standalone-pilot-latest-stable-core-to-a-monitor-quote)
+linked from the stable release. It selects the latest stable tag once; the
+organizer supplies the original Monitor 0.8.4 ZIP separately. On clean Debian
+13, the participant should follow the guide without coaching, approve only
+Coinbase and `monitor_configure`, and return the selected tag, fresh BTC/USD
+quote and observation time, or the first step that needed help. The earlier
+0.3.21 rehearsal and the Store integration tests are not independent acceptance.
 
 ## Changes on main after v0.3.20
 

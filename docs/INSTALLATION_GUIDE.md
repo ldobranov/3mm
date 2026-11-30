@@ -76,7 +76,9 @@ Do not forward these HTTP ports to the Internet.
 2. After the first login, choose **Extensions** on the **Devices** page itself.
    A clean database intentionally has no sidebar menu; you do not need to create one.
    Choose the ZIP and **Upload Extension**. On the **3mm Crypto Monitor**
-   card, select version **0.8.4** and **Install and activate**. If asked for **Display Device Id**,
+   card, select version **0.8.4**. For this walkthrough choose **Start without connection setup**
+   (**Install and activate** in older panels); the connections and permissions are reviewed
+   in the next steps. Starting is not approval. If asked for **Display Device Id**,
    select your local Standalone device by name, even for this browser-only pilot.
    Leave the optional button device unset. This selects a device; it does not give hardware access.
 3. Continue in the access review if it opens automatically. Otherwise open the card’s
@@ -94,6 +96,11 @@ Do not forward these HTTP ports to the Internet.
    A blank or stale value, or just an **Active** badge, is not a successful quote.
    If there is no fresh result, check that Coinbase is reachable and inspect **Settings →
    Diagnostics**. Do not enable CoinGecko or hardware permissions to troubleshoot this browser pilot.
+
+**What to report to the organizer:** the Core tag printed by the installer, the fresh
+Coinbase BTC/USD price and the time you saw it. If you got stuck, report the first
+step that needed help and the message you saw instead. Do not send passwords, tokens,
+database files or recovery archives.
 
 **Verified run, not an install pin:** On clean Debian 13 x86-64 these steps selected
 [v0.3.21](https://github.com/ldobranov/3mm/releases/tag/v0.3.21). Firefox displayed
