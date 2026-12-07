@@ -56,6 +56,28 @@ function button(wrapper: VueWrapper, text: string) {
   return found
 }
 describe('exact local status projection consent details', () => {
+  it('only publishes the reviewed public form by an explicit choice and allows withdrawing it', async () => {
+    let enabled = false
+    const initial = preview()
+    http.post.mockImplementation(async (path: string, data?: { enable_public_form?: boolean }) => {
+      if (path === base + '/consent/allow') {
+        enabled = data?.enable_public_form === true
+        return { data: consentResult(initial) }
+      }
+      return { data: { ...initial, access_saved: true, public_form: { path: '/test-form', enabled } } }
+    })
+    const wrapper = await open()
+    const field = () => wrapper.findAll('label').find(l => l.text().includes('/test-form'))!.get('input')
+    expect((field().element as HTMLInputElement).checked).toBe(false)
+    expect(button(wrapper, 'Allow access').attributes('disabled')).toBeDefined()
+    for (const choice of [true, false]) {
+      await field().setValue(choice)
+      expect(enabled).toBe(!choice)
+      await button(wrapper, 'Allow access').trigger('click'); await flushPromises()
+      expect(enabled).toBe(choice)
+      expect((field().element as HTMLInputElement).checked).toBe(choice)
+    }
+  })
   it('previews public bindings and saves the exact selection with one explicit Allow', async () => {
     let saved = false
     const initial = preview()

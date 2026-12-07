@@ -22,7 +22,8 @@ python -m pytest -q backend/tests/test_public_form_guests.py backend/tests/test_
 
 This build does not install the example or enable the listener. For a disposable
 browser setup, use an exact loopback origin (such as `http://127.0.0.1:8081`) with
-`--guest-forms`, the current components, and separate approval of this exact
-package in the lab. Do not bind the lab to a network interface. The [guest
+`--guest-forms`, the current components, and explicit approval of the public
+form path in this exact package's access review. Do not bind the lab to a
+network interface. The [guest
 contract](../../docs/PUBLIC_WEB_EXTENSION_PLAN.md#cap10--temporary-guest-draft)
 describes the separate HTTPS origin boundary and the limits of this profile.

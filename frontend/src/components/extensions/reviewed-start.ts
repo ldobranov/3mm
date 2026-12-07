@@ -6,7 +6,7 @@ import { readConsentResult, type ApplicationConsentPreview } from './application
 // Operator-confirmed sequence: one approval, then at most one activation. No
 // retry interceptors, persisted approval, credentials in URLs or toggle replay.
 export async function approveAndStart(preview: ApplicationConsentPreview, choice: {
-  request_id: string; scopes: string[]; user_permissions: string[]
+  request_id: string; scopes: string[]; user_permissions: string[]; enable_public_form?: boolean
 }, stillOpen: () => boolean, onApproved: () => void) {
   const base = await getBackendUrl(), token = getToken()
   const options = { headers: { Authorization: 'Bearer ' + token }, timeout: 30000 }

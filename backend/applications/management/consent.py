@@ -153,6 +153,8 @@ def preview(manager, installation_id, *, actor_token, request_id):
         prior = db.get(Grant, installation_id)
         saved = _saved_selection(manager, db, key, prior, installation_id, subject)
         scopes = sorted(authority._subject_scopes(subject))
+        form = next((route for route in prepared.package.application_extension.public_http_routes
+                     if route.form_operation_id), None)
         if saved is not None:
             selected = [scope for scope in saved['selection']['scopes'] if scope in scopes
                 and authority.optional_scope_current(subject, {'data':saved}, scope)]
@@ -162,6 +164,7 @@ def preview(manager, installation_id, *, actor_token, request_id):
         else:
             selected = [scope for scope in scopes
                 if scope not in {'storage:private_files_publish', 'storage:private_files_transform'}
+                and not (form and scope.startswith('storage:private_files_'))
                 and scope not in subject.optional_resources and not scope.startswith('query:')]
         known_permissions = [item["permission_id"] for item in permissions]
         user_saved = (bool(current_human) or bool(saved and saved.get("actor_user_id") == actor[0])
@@ -179,6 +182,9 @@ def preview(manager, installation_id, *, actor_token, request_id):
         value = authority._envelope("plan", identifier, installation_id, "consent_preview", data)
         authority._save(db, key, "plan", Plan(plan_id=identifier, installation_id=installation_id), value)
         access_saved = saved is not None
+        if form is not None:
+            result['public_form'] = {'path': form.path,
+                'enabled': bool(saved and saved.get('public_form_route') == form.route_id)}
         if access_saved and installation.active_version is None:
             # A recovered/unactivated candidate cannot renew an obsolete grant
             # as an ordinary disable/enable cycle can. Keep the saved choices
@@ -204,12 +210,16 @@ def preview(manager, installation_id, *, actor_token, request_id):
 
 
 def allow(manager, installation_id, *, actor_token, request_id, preview_id,
-        expected_revision, fingerprint, scopes, user_permissions, accept_native_code):
+        expected_revision, fingerprint, scopes, user_permissions, accept_native_code, enable_public_form=False):
     if accept_native_code is not True:
         raise authority.AuthorityManagementError("native_consent_required")
     request = {"preview_id": authority._identifier(preview_id),
         "expected_revision": authority._identifier(expected_revision), "fingerprint": authority._digest(fingerprint),
         "scopes": scopes, "user_permissions": user_permissions, "accept_native_code": True}
+    if type(enable_public_form) is not bool:
+        raise authority.AuthorityManagementError("invalid_request")
+    if enable_public_form:
+        request["enable_public_form"] = True
     if (type(scopes) is not list or any(type(item) is not str for item in scopes)
             or type(user_permissions) is not list or any(type(item) is not str for item in user_permissions)
             or len(user_permissions) > 96 or len(user_permissions) != len(set(user_permissions))):
@@ -240,6 +250,10 @@ def allow(manager, installation_id, *, actor_token, request_id, preview_id,
                 or data["current_user_grants"] != _human_grants(db, installation_id, actor[0])):
             raise authority.AuthorityManagementError("stale_review")
         known_scopes = set(authority._subject_scopes(subject))
+        form = next((route for route in prepared.package.application_extension.public_http_routes
+                     if route.form_operation_id), None)
+        if enable_public_form and form is None:
+            raise authority.AuthorityManagementError("selection_not_allowed")
         if set(scopes) - known_scopes or set(user_permissions) - {item["permission_id"] for item in permissions}:
             raise authority.AuthorityManagementError("selection_not_allowed")
         selection = authority._parse(getattr(authority, "AuthoritySelectionV" + str(subject.subject_version)),
@@ -281,6 +295,8 @@ def allow(manager, installation_id, *, actor_token, request_id, preview_id,
             "authority_epoch": resulting.epoch, "native_review_id": native_id,
             "native_revision": native["revision"], "policy": policy.model_dump(mode="json"),
             "consent_kind": KIND, "actor_user_id": actor[0], "user_permissions": sorted(user_permissions)}
+        if enable_public_form:
+            grant_data["public_form_route"] = form.route_id
         value = authority._envelope("grant", installation_id, installation_id, "active", grant_data)
         authority._save(db, key, "grant", grant, value)
         current_grants = list(db.scalars(select(ApplicationPermissionGrant).where(

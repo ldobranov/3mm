@@ -8,6 +8,7 @@ export interface ApplicationConsentPreview {
   unavailable_resources: Array<{ scope: string; reason: string }>
   user_permissions: Array<{ permission_id: string; name: string }>; selected_user_permissions: string[]
   access_saved: boolean; installation_enabled: boolean; installation_status: string
+  public_form?: { path: string; enabled: boolean }
 }
 export interface ApplicationConsentResult {
   consent_version: 1; module_id: string; installation_id: number; preview_id: string; saved: true
@@ -29,6 +30,13 @@ export function readConsentPreview(value: unknown, moduleId: string): Applicatio
   const fields = ['consent_version', 'preview_id', 'revision', 'fingerprint', 'expires_in_seconds', 'module_id', 'installation_id',
     'artifact_sha256', 'built_ui_sha256', 'scopes', 'selected_scopes', 'optional_resources', 'unavailable_resources', 'resources', 'user_permissions', 'selected_user_permissions',
     'access_saved', 'installation_enabled', 'installation_status']
+  if (object(value) && 'public_form' in value) {
+    const form = value.public_form
+    if (!object(form) || Object.keys(form).length !== 2 || typeof form.enabled !== 'boolean'
+      || typeof form.path !== 'string' || !form.path.startsWith('/') || /[\s\\?#%{}]/u.test(form.path)
+      || form.path.includes('//')) throw new Error('Unsupported public form declaration')
+    fields.push('public_form')
+  }
   if (!object(value) || Object.keys(value).length !== fields.length || fields.some(field => !(field in value))
     || value.consent_version !== 1 || value.module_id !== moduleId || !id(value.preview_id) || !id(value.revision)
     || !digest(value.fingerprint) || !digest(value.artifact_sha256) || value.built_ui_sha256 !== null && !digest(value.built_ui_sha256)

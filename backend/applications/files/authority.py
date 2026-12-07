@@ -173,7 +173,14 @@ def execute_private_file(db, installation, request, *, transport_secret, caller=
                 raise ApplicationFileAuthorityError()
             runtime = _runtime(db, installation_id)
         prepared = manager._prepare(installation_id)  # Archive I/O outside leases.
-        declaration = prepared[1].application_extension.storage.private_files
+        definition = prepared.package.application_extension
+        declaration = definition.storage.private_files
+        if any(route.form_operation_id for route in definition.public_http_routes):
+            # A native service identity is shared by the public and staff handlers.
+            # Only the browser adapter can recheck a human, permission and UI build.
+            from backend.applications.files.transfers import BrowserFileCaller
+            if not isinstance(caller, BrowserFileCaller):
+                raise ApplicationFileAuthorityError()
         if (
             declaration is None or (declaration.file_contract_version == 2) != streaming
             or content is not None

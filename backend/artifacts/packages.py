@@ -268,7 +268,7 @@ def validate_module_package(package: bytes, *, architecture: str | None = None, 
             )
 
         if any(route.form_operation_id for route in application_extension.public_http_routes) and (
-                set(manifest.runtimes) != {'core'} or manifest.capabilities.provides
+                manifest.capabilities.provides
                 or manifest.capabilities.consumes or manifest.dependencies
                 or set(manifest.permissions) - {'data.read', 'data.write', 'process.spawn'}):
             raise ModulePackageError('Public form profile cannot request additional runtimes or platform resources')
@@ -467,6 +467,18 @@ def validate_module_package(package: bytes, *, architecture: str | None = None, 
                 manifest,
                 package_files,
             )
+            if any(r.form_operation_id for r in application_extension.public_http_routes):
+                form, = application_extension.public_http_routes
+                handlers = {form.handler_operation_id, form.form_operation_id}
+                if (not application_extension.routes or compiled_ui.capability_plan is not None
+                        or any(e.kind != 'route' for e in compiled_ui.entrypoints)
+                        or any(r.audience not in ('operator', 'administrator') or r.delegated_operations
+                               or r.administration_actions or r.administration_reads
+                               for r in application_extension.routes)
+                        or any((op.audiences != ('public',) or op.required_permission is not None)
+                               if op.operation_id in handlers else bool({'public', 'kiosk'} & set(op.audiences))
+                               for op in application_extension.operations)):
+                    raise ModulePackageError('Public forms support only private staff UI routes and dedicated public handlers')
             allowed_files.add("compiled-ui.json")
             allowed_files.update(source_files)
             compiled_routes = {

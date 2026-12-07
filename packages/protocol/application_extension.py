@@ -870,11 +870,22 @@ class ApplicationExtensionV1(StrictApplicationModel):
                     or self.optional_resources or self.peer_receiver or self.peer_bindings or self.event_subscriptions
                     or self.connectors or self.jobs or self.tasks or self.checkpoints or self.command_bindings
                     or self.session_bindings or self.session_providers or self.query_exports or self.query_dependencies
-                    or self.storage.private_files or self.storage.relational
+                    or self.storage.relational
                     or any(item.emitted_events for item in self.operations)):
                 if self.public_webhook is not None:
                     raise ValueError('Public webhook profile supports only application-owned SQLite data')
                 raise ValueError('Public form profile supports one form and only application-owned SQLite data')
+            files = self.storage.private_files
+            if files is not None:
+                # On a mixed package the file namespace is for authenticated UI routes
+                # only. Never enable transferable links or a native-only file profile.
+                access = [route.private_files for route in self.routes if route.private_files is not None]
+                if self.public_webhook is not None:
+                    raise ValueError('Public webhook profile supports only application-owned SQLite data')
+                if (not access or not isinstance(files, ApplicationPrivateFilesV2) or files.public_links
+                        or files.mode == 'read_write' and not any(a.write_permission for a in access)
+                        or files.media_transforms and not any(a.transform_permission for a in access)):
+                    raise ValueError('Public forms support private files only through declared staff file permissions')
         if form_operations and len(self.public_http_routes) != 1:
             raise ValueError('Public form profile supports one form and only application-owned SQLite data')
         if self.public_webhook is not None:

@@ -33,6 +33,7 @@ In an explicitly approved disposable integration setup, Public Web's
 `--form-origin` takes the exact external origin (HTTPS, or loopback HTTP for a
 local test such as `http://127.0.0.1:8081`). Match the listener port for loopback;
 the option does not terminate TLS or open a port on a device. The normal service
-configuration does not enable POST. The exact form ZIP must also be reviewed and
-active before it can be served. Use the separate Public Web origin, not the Core
+configuration does not enable POST. In the exact package's access review,
+select the public form path and confirm; the package must also be active.
+Use the separate Public Web origin, not the Core
 admin origin. Do not expose the local test listener to the Internet.

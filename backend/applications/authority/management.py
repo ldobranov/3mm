@@ -954,9 +954,28 @@ def public_form_authority(db, installation_id):
     routes = prepared.package.application_extension.public_http_routes
     if len(routes) != 1 or routes[0].form_operation_id is None:
         raise AuthorityManagementError('unsupported_authority')
+    artifact = None
+    if prepared.package.compiled_ui is not None:
+        from backend.artifacts.compiled_ui import load_compiled_ui_artifact
+        artifact = load_compiled_ui_artifact(prepared.package)
+        if not prepared.built_ui_sha256 or artifact.built_ui_sha256 != prepared.built_ui_sha256:
+            raise AuthorityManagementError('artifact_changed')
     with manager.keys.read_locked() as key, authority_transaction(db):
-        manager._require_current_grant(db, key, installation_id, prepared)
-        yield prepared.pin
+        grant = manager._require_current_grant(db, key, installation_id, prepared)
+        if grant['data'].get('public_form_route') != routes[0].route_id:
+            raise AuthorityManagementError('public_form_disabled')
+        # The current grant pins the exact native/UI build. Hand the gateway a
+        # session-local proof rather than opening a second key/DB transaction.
+        if artifact is None:
+            yield prepared.pin
+        else:
+            proof = _UiTrustSnapshot(db, installation_id, artifact, db.get_transaction())
+            db.info[_UI_TRUST_SNAPSHOT] = proof
+            try:
+                yield prepared.pin
+            finally:
+                proof.active = False
+                db.info.pop(_UI_TRUST_SNAPSHOT, None)
 
 
 @contextmanager

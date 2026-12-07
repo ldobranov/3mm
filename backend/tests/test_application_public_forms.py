@@ -124,9 +124,17 @@ def form_stack(installed, monkeypatch, request):
     s.manager.core_version = core_version()
     profile = getattr(request, 'param', None)
     build = lambda: build_package(guest=True) if profile in {'guest', 'guest-disabled'} else build_package()
+    if profile == 'mixed':
+        from backend.tests.mixed_form_fixture import build_mixed as build
+    elif profile == 'staff-files':
+        from backend.tests.mixed_form_fixture import build_staff_files as build
     blob = build()
     assert build() == blob
     package = validate_module_package(blob)
+    if profile in {'mixed', 'staff-files'}:
+        from backend.artifacts.compiled_ui import compile_ui_package
+        monkeypatch.setenv('COMPILED_UI_ARTIFACTS_DIR', str(s.root/'compiled'))
+        s.ui_build = compile_ui_package(blob, package)
     definition = package.application_extension
     archive = s.root / 'modules' / (package.sha256 + '.zip')
     archive.write_bytes(blob)
@@ -166,7 +174,7 @@ def form_stack(installed, monkeypatch, request):
                 time.sleep(.02)
 
             pilot = WebhookPilotClient('/webhooks/pilot', base/'unavailable.sock') if profile == 'webhook-neighbor' else None
-            s.form_url = cleanup.enter_context(public_surface(base, keys, guest_forms=profile == 'guest', webhook_pilot=pilot))
+            s.form_url = cleanup.enter_context(public_surface(base, keys, guest_forms=profile in ('guest', 'mixed', 'staff-files'), webhook_pilot=pilot))
             s.form_db = instance/'data/state.sqlite3'
             s.form_keys = keys
             yield s
@@ -199,7 +207,7 @@ def guest_payload(page, choice='afternoon'):
 @pytest.mark.parametrize('form_stack', ['guest-disabled'], indirect=True)
 def test_guest_requires_listener_opt_in(form_stack):
     s = form_stack
-    assert allow(s, preview(s))['effective'] is True
+    assert allow(s, preview(s), enable_public_form=True)['effective'] is True
     status, headers, _ = _http(s, path='/demo-guest')
     assert status == 403 and 'Set-Cookie' not in headers
 
@@ -223,7 +231,7 @@ def test_guest_draft_is_private_bounded_and_never_resumed_after_expiry_or_revoke
 
     status, headers, _ = get(first)
     assert status == 503 and 'Set-Cookie' not in headers
-    assert allow(s, preview(s))['effective'] is True
+    assert allow(s, preview(s), enable_public_form=True)['effective'] is True
     for metadata in ({'Sec-Fetch-Site': 'cross-site'}, {'Host': 'wrong.example'}, {'Origin': 'https://wrong.example'}):
         status, headers, _ = _http(s, path=path, headers=metadata)
         assert status == 403 and 'Set-Cookie' not in headers
@@ -256,7 +264,7 @@ def test_guest_draft_is_private_bounded_and_never_resumed_after_expiry_or_revoke
     revision = s.manager.inspect(1)['grant_record_revision']
     s.manager.revoke(1, actor_token=s.token, request_id=identity(), expected_revision=revision)
     assert get(first)[0] == 503 and submit(first, draft) == 503
-    assert allow(s, preview(s))['effective'] is True
+    assert allow(s, preview(s), enable_public_form=True)['effective'] is True
     assert submit(first, draft) == 403
     status, headers, page = get(first)
     assert status == 200 and 'No saved draft.' in page and 'Set-Cookie' in headers
@@ -273,7 +281,10 @@ def test_real_form_review_submit_dedupe_and_revocation(form_stack, monkeypatch):
 
     reviewed = preview(s)
     assert reviewed['selected_scopes'] == []
-    assert allow(s, reviewed)['effective'] is True
+    assert reviewed['public_form'] == {'path': '/demo-request', 'enabled': False}
+    assert allow(s, reviewed)['effective'] is True  # Private code trust is not publication.
+    assert _http(s)[0] == 503 and _http(s, fields=rejected)[0] == 503 and _saved(s) == []
+    assert allow(s, preview(s), enable_public_form=True)['effective'] is True
     status, headers, page = _http(s)
     assert status == 200 and headers['Cache-Control'] == 'no-store'
     key = re.search(r'name="_request_id" value="([0-9a-f]{32})"', page)[1]
@@ -320,7 +331,7 @@ def test_real_form_review_submit_dedupe_and_revocation(form_stack, monkeypatch):
 @pytest.mark.parametrize('form_stack', ['webhook-neighbor'], indirect=True)
 def test_real_form_is_independent_of_a_stopped_webhook_pilot(form_stack):
     s = form_stack
-    assert allow(s, preview(s))['effective'] is True
+    assert allow(s, preview(s), enable_public_form=True)['effective'] is True
     webhook = Request(s.form_url + '/webhooks/pilot', data=b'synthetic', headers={
         'Content-Type': 'application/octet-stream', 'X-3mm-Webhook-Id': 'test',
         'X-3mm-Webhook-Timestamp': str(int(time.time())), 'X-3mm-Webhook-Signature': 'v1=' + '0' * 64,
@@ -441,7 +452,7 @@ def test_form_lifecycle_uses_admin_routes_and_preserves_data(installed, monkeypa
             assert _http(s, fields=denied_payload)[0] == 503 and _saved(s) == []
             saved = admin_post(access+'/allow', {'request_id': identity(), 'preview_id': review['preview_id'],
                 'expected_revision': review['revision'], 'fingerprint': review['fingerprint'],
-                'scopes': [], 'user_permissions': [], 'accept_native_code': True})
+                'scopes': [], 'user_permissions': [], 'accept_native_code': True, 'enable_public_form': True})
             assert saved['effective'] is True
             status, _, page = _http(s)
             assert status == 200

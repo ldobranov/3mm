@@ -115,7 +115,10 @@ strings. It cannot be invoked through the administrative application API. The
 form profile declares no platform effects or external providers; the reference
 uses only its own SQLite database. Native code still requires review and this is
 not a sandbox. An exact active package and a current sealed application approval
-are checked at admission and again before the result is confirmed.
+are checked at admission and again before the result is confirmed. Approval of
+native code or staff permissions is not permission to publish: the administrator
+must explicitly enable the named public form in the application's access review.
+Earlier grants without that choice leave the form closed.
 
 POST is disabled by default. An explicitly configured listener accepts only its
 exact `Host` and `Origin`, UTF-8 URL-encoded form fields and a single bounded
@@ -134,6 +137,43 @@ is refused. At 1,024 records it refuses new records without removing old keys.
 A lost result or access revoked after admission may leave a committed record;
 no layer automatically repeats the submission. The reference build and local
 acceptance procedure are in the [form README](../modules/public-form-reference/README.md).
+
+### CAP10 — one public form and a private staff screen
+
+A manifest v2 application may use `runtimes: ["core", "ui"]` with
+`entrypoints.core: "application-extension.json"` and
+`entrypoints.ui: "compiled-ui.json"`. Declare one literal `public_http_routes`
+entry with a public-only GET handler and `form_operation_id`. Separately declare
+the compiled UI route in `routes`: use `audience: "operator"` and a named
+application permission, or `"administrator"` for an admin-only screen. Keep
+staff operations in their authenticated audience. The public listener never
+mounts the compiled screen. This profile does not add kiosk/widgets, hardware,
+connectors, delegated operations or access to other applications' data.
+
+The staff UI may declare [private files v2](APPLICATION_FILES.md) for a
+specific authenticated route. Use separate read and write human permissions
+for viewers and managers; declare every requested write/transform capability
+on a staff route. Public file links are not supported in this profile. Neither
+enabling the guest form nor installing the package grants access to files.
+Review the staff file scopes separately. The application service's own SDK
+identity cannot perform file operations in this mixed profile: use the
+authenticated UI file API, not a file proxy implemented by the public handler.
+This is access control for trusted native applications, not OS-level isolation.
+
+The two paths call **one installed service** with separate guest and user
+contexts. They share its application-owned SQLite database, not Core tables.
+The application must enforce the unique business key and save the request key,
+effect and receipt in one transaction. Core does not infer a duplicate from
+equal fields. A successful POST acknowledges receipt; the application can show
+the number on a later GET in the same valid guest session.
+
+In **Extensions → Application access**, explicitly select the public form path
+and confirm the review. The separate public listener must also be configured;
+neither installing nor starting an application opens it. To stop public access,
+uncheck the path and confirm. Existing guest proofs no longer work; there is
+no application restart, data deletion or change to other users' staff rights.
+If public access is removed after dispatch, Core cannot confirm the response:
+this is not evidence that the underlying transaction was rolled back.
 
 ### CAP10 — temporary guest draft
 

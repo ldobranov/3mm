@@ -4,6 +4,8 @@ const en = {
   manage: 'Application access', title: 'Application resource access', close: 'Close', refresh: 'Refresh status',
   viewAccess: 'Viewing current access does not prepare or change permissions.',
   prepareChanges: 'Review or change access',
+  publicFormAccess: 'Allow visitors to use the public form',
+  publicFormHelp: 'Visitors do not need an account. Turning this off closes the form without stopping staff access. A separate public listener must also be configured.',
   prepareAgain: 'Prepare a new review',
   consentHelp: 'Choose access for this application and your own account. You can change it later.',
   consentNative: 'This application runs native code on this device. Allow packages you trust.',

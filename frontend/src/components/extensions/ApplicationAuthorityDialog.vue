@@ -28,6 +28,7 @@ const connections = computed(() => (preview.value?.resources.connectors ?? []).f
 }))
 const status = ref<AuthorityStatus | null>(null)
 const selected = ref<string[]>([]), selectedUser = ref<string[]>([])
+const publicEnabled = ref(false)
 const busy = ref(false), confirmRevoke = ref(false)
 const viewing = ref(!!props.inspectFirst)
 const error = ref<AuthorityLabel | 'keyRecoveryRequired' | null>(null), notice = ref<AuthorityLabel | null>(null)
@@ -38,7 +39,8 @@ onBeforeUnmount(() => { ++generation; clearInterval(timer) })
 const expired = computed(() => !!preview.value && now.value >= deadline)
 const same = (left: string[], right: string[]) => left.length === right.length && left.every(item => right.includes(item))
 const dirty = computed(() => !!preview.value && (!same(selected.value, preview.value.selected_scopes)
-  || !same(selectedUser.value, preview.value.selected_user_permissions)))
+  || !same(selectedUser.value, preview.value.selected_user_permissions)
+  || publicEnabled.value !== (preview.value.public_form?.enabled ?? false)))
 const relationalPair = computed(() => preview.value?.scopes.includes('storage:relational_read') === true
   && preview.value.scopes.includes('storage:relational_write')
   && preview.value.resources.relational?.some(item => item.declaration.mode === 'read_write') === true)
@@ -76,6 +78,7 @@ async function load(current: number) {
   if (current !== generation) return
   if (props.startReviewedSha && value.artifact_sha256 !== props.startReviewedSha) throw new Error('Changed package')
   preview.value = value; selected.value = [...value.selected_scopes]; selectedUser.value = [...value.selected_user_permissions]
+  publicEnabled.value = value.public_form?.enabled ?? false
   deadline = started + value.expires_in_seconds * 1000; now.value = Date.now()
   status.value = null
   // Approval choice and runtime availability are independent. Legacy status is
@@ -113,10 +116,11 @@ async function allow() {
   busy.value = true; error.value = null; notice.value = null
   const current = generation
   let saved = false
+  const publicChoice = value.public_form ? { enable_public_form: publicEnabled.value } : {}
   try {
     if (props.startReviewedSha) {
       const effective = await approveAndStart(value, { request_id: authorityRequestId(), scopes: [...selected.value],
-        user_permissions: [...selectedUser.value] }, () => generation === current, () => { saved = true })
+        user_permissions: [...selectedUser.value], ...publicChoice }, () => generation === current, () => { saved = true })
       if (current === generation) {
         startResult.value = effective ? 'started' : 'accessNotEffective'; preview.value = null; status.value = null
         window.dispatchEvent(new Event('menu-refresh')); emit('changed')
@@ -125,7 +129,7 @@ async function allow() {
     }
     const response = await http.post(base + '/consent/allow', { request_id: authorityRequestId(), preview_id: value.preview_id,
       expected_revision: value.revision, fingerprint: value.fingerprint, scopes: [...selected.value],
-      user_permissions: [...selectedUser.value], accept_native_code: true }, { timeout: 30000 })
+      user_permissions: [...selectedUser.value], accept_native_code: true, ...publicChoice }, { timeout: 30000 })
     if (current !== generation) return
     readConsentResult(response.data, value)
     saved = true
@@ -225,6 +229,13 @@ function prepareChanges() {
           </label>
         </section>
         <p class="authority-status" role="status">{{ label(savedLabel) }}</p>
+        <section v-if="preview.public_form" class="ui-section ui-stack">
+          <label class="ui-check">
+            <input v-model="publicEnabled" type="checkbox" :disabled="busy || expired" />
+            <span>{{ label('publicFormAccess') }} · <code>{{ preview.public_form.path }}</code></span>
+          </label>
+          <p class="ui-help">{{ label('publicFormHelp') }}</p>
+        </section>
         <p v-if="runtimeUnavailable" class="ui-help authority-runtime">{{ label('consentRuntime') }}</p>
         <section v-if="hostSessions.length" class="ui-section ui-stack authority-host" role="note">
           <h4>{{ label('hostSessionTitle') }}</h4>

@@ -8,6 +8,15 @@ worker owns bytes, metadata, uploads and image jobs. Core never accepts a host
 filesystem path. Existing small, native SDK file-contract-v1 access remains a
 separate supported profile; browser file access requires profile 2.
 
+An application with a [public form and a staff screen](PUBLIC_WEB_EXTENSION_PLAN.md#cap10--one-public-form-and-a-private-staff-screen)
+can use profile 2 on its authenticated staff screen. Set `public_links: false`,
+declare the route's read permission and, for uploads or replacements, its write
+permission. On first review all its file scopes start unchecked. Enabling the
+form does not grant file access, and approving file access does not publish the
+form. Use the browser host's file methods, not a native service file call: the
+service identity is shared with the guest handler. Uploaded originals are not
+public URLs; this contract does not publish them on a website.
+
 ## Declaration and authority
 
 ```json

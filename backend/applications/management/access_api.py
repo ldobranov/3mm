@@ -61,6 +61,7 @@ class ConsentAllowRequest(BaseModel):
     scopes: list[Scope] = Field(max_length=295)
     user_permissions: list[Annotated[str, Field(pattern=r'^[a-z][a-z0-9_]{0,95}$')]] = Field(max_length=96)
     accept_native_code: Literal[True]
+    enable_public_form: bool = False
 
 
 class RevokeRequest(BaseModel):
