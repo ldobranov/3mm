@@ -341,8 +341,11 @@ def configure(manager, sha256, connector_id, request, token):
             if request.create_credential:
                 if len(_credentials(db, app)) >= 128:
                     raise authority.AuthorityManagementError('credential_limit')
+                values = request.credential
+                if declaration.authentication == 'smtp':
+                    values = {**values, 'origin': origin}
                 secret = create_secret_reference(db, application=application, authority=mutation,
-                    label=request.credential_label, credential_kind=declaration.authentication, value=request.credential)
+                    label=request.credential_label, credential_kind=declaration.authentication, value=values)
                 secret_ref = secret.secret_ref
             configuration = _configuration(prepared, app, declaration, origin, secret_ref, allow_incomplete=allow_incomplete)
             row = db.get(ModulePackage, prepared.package_id)
@@ -359,7 +362,10 @@ def configure(manager, sha256, connector_id, request, token):
             if request.action == 'rotate':
                 if request.credential is None:
                     raise authority.AuthorityManagementError('invalid_request')
-                rotate_secret_reference(db, expected, request.credential, authority=mutation)
+                values = request.credential
+                if declaration.authentication == 'smtp':
+                    values = {**values, 'origin': current['destination_origin']}
+                rotate_secret_reference(db, expected, values, authority=mutation)
             else:
                 if request.credential is not None:
                     raise authority.AuthorityManagementError('invalid_request')

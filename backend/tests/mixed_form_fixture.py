@@ -9,6 +9,20 @@ from tools.application_project import write_member
 from tools.build_public_form_reference import build_package, object_schema
 
 
+def build_mail_form(change=None):
+    def declare(manifest, app, ui):
+        manifest['permissions'] += ['network.outbound', 'secrets.use']
+        manifest['configuration_schema']['properties'].update(
+            MAIL_SERVER={'type': 'string'}, MAIL_KEY={'type': 'string', 'x-3mm-secret-reference': True})
+        app.update(optional_resources=['connector:notify'], connectors=[dict(
+            connector_id='notify', authentication='smtp', allowed_schemes=['smtp+starttls', 'smtps'],
+            destination_config_key='MAIL_SERVER', credential_ref_config_key='MAIL_KEY',
+            path_prefix='/send', supports_mutations=True)])
+        if change:
+            change(manifest, app, ui)
+    return build_staff_files(declare)
+
+
 def build_staff_files(change=None):
     def declare(manifest, app, ui):
         app['permissions'].append(dict(permission_id='edit_files', label={'en':'Edit files'}, description={'en':'Change private files'}))

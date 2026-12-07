@@ -1,6 +1,10 @@
 import { useI18n } from '@/utils/i18n'
 
 const en = {
+  mail: 'Email notifications', gmail: 'Use Gmail (STARTTLS)', sender: 'Sender email (SMTP login)',
+  recipient: 'Recipient email', mailPassword: 'SMTP password or app password',
+  mailHelp: 'Only the administrator sets the recipient. For Gmail use an app password. For another server enter smtp+starttls://mail.example.com:587 or smtps://mail.example.com:465. Changing the server requires new credentials.',
+  mailScope: 'Send plain-text emails to the configured recipient, including notifications triggered by visitors',
   setup: 'Set up and start', withoutSetup: 'Start without connection setup', reviewStart: 'Review access and startup',
   waiting: 'Connection saved. Review access before the app can use it.',
   uiHelp: 'This package’s interface must be built before review. Building it does not start the app or give it access.',
@@ -35,6 +39,10 @@ const en = {
   empty: 'This package has no connector settings.',
 } as const
 const bg: Record<keyof typeof en, string> = {
+  mail: 'Известия по имейл', gmail: 'Използвай Gmail (STARTTLS)', sender: 'Имейл на подателя (вход за SMTP)',
+  recipient: 'Имейл на получателя', mailPassword: 'SMTP парола или парола за приложение',
+  mailHelp: 'Само администраторът задава получателя. За Gmail използвай парола за приложение. За друг сървър въведи smtp+starttls://mail.example.com:587 или smtps://mail.example.com:465. Смяната на сървъра изисква нови данни за вход.',
+  mailScope: 'Изпращане на текстови имейли до зададения получател, включително при действия на посетители',
   setup: 'Настрой и стартирай', withoutSetup: 'Стартирай без настройка на връзки', reviewStart: 'Прегледай достъпа и стартирането',
   waiting: 'Връзката е записана. Прегледай достъпа, за да може приложението да я използва.',
   uiHelp: 'Интерфейсът на този пакет още не е подготвен за преглед. Подготовката не стартира приложението и не му дава права.',

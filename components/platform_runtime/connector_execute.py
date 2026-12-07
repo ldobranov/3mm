@@ -1,4 +1,4 @@
-"""One-shot HTTP executor; do not load the Runtime or worker in this child."""
+"""One-shot HTTP/SMTP executor; do not load the Runtime or worker in this child."""
 import base64
 import json
 import sys
@@ -12,12 +12,59 @@ def failure(method, category):
         "http_status": None, "error_category": category, "body_base64": "", "headers": {}}
 
 
+def _send_notification(mail, timeout):
+    """One TLS submission. Never return the server reply or retry after DATA."""
+    from email.message import EmailMessage
+    from email.utils import formatdate, make_msgid
+    import smtplib
+    import ssl
+    from urllib.parse import urlsplit
+
+    server = urlsplit(mail["origin"])
+    if server.scheme not in {"smtps", "smtp+starttls"} or not server.hostname or not server.port:
+        raise ValueError("Invalid SMTP destination")
+    msg = EmailMessage()
+    msg["From"], msg["To"] = mail["username"], mail["recipient"]
+    msg["Subject"] = mail["subject"]
+    msg["Date"] = formatdate(usegmt=True)
+    msg["Message-ID"] = make_msgid(domain=mail["username"].split("@")[1])
+    msg.set_content(mail["text"], charset="utf-8", cte="base64")
+    result = failure("POST", None)
+    client = None
+    submitting = False
+    try:
+        context = ssl.create_default_context()
+        if server.scheme == "smtps":
+            client = smtplib.SMTP_SSL(server.hostname, server.port, timeout=timeout, context=context)
+        else:
+            client = smtplib.SMTP(server.hostname, server.port, timeout=timeout)
+            client.starttls(context=context)
+        client.login(mail["username"], mail["password"])
+        submitting = True
+        client.send_message(msg, from_addr=mail["username"], to_addrs=[mail["recipient"]])
+        result["outcome"] = "succeeded"
+    except smtplib.SMTPAuthenticationError:
+        result.update(outcome="rejected", error_category="smtp_auth")
+    except (ssl.SSLError, smtplib.SMTPNotSupportedError):
+        result.update(outcome="ambiguous" if submitting else "failed", error_category="smtp_tls")
+    except (smtplib.SMTPResponseException, smtplib.SMTPRecipientsRefused):
+        result.update(outcome="rejected", error_category="smtp_refused")
+    except OSError:
+        result.update(outcome="ambiguous" if submitting else "failed", error_category="connection_lost")
+    finally:
+        if client is not None:
+            client.close()
+    return result
+
+
 def execute(plan):
     """One HTTP attempt; parent enforces the absolute deadline and never retries."""
     import http.client
     import ssl
     from urllib.parse import urlsplit
 
+    if "smtp" in plan:
+        return _send_notification(plan["smtp"], plan["timeout_seconds"])
     parsed = urlsplit(plan["url"])
     if parsed.scheme not in {"http", "https"} or parsed.username or parsed.password or parsed.fragment:
         raise ValueError("Invalid connector destination")

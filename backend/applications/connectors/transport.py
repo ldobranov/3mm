@@ -130,7 +130,8 @@ def finish_connector(db, receipt, response, *, key_root, runtime_generation, fai
                         or len(base64.b64decode(raw["body_base64"], validate=True)) > metadata["max_response_bytes"]
                         or not isinstance(raw["headers"], dict)
                         or any(k != "Content-Type" or not isinstance(v, str) or len(v) > 256 for k,v in raw["headers"].items())
-                        or raw["error_category"] not in {None, "response_limit", "response_timeout", "connection_lost", "worker_failed"}):
+                        or raw["error_category"] not in {None, "response_limit", "response_timeout", "connection_lost",
+                            "worker_failed", "smtp_auth", "smtp_tls", "smtp_refused"}):
                     raise ValueError("Invalid connector result")
                 result = raw
             except (ValueError, TypeError, KeyError): pass

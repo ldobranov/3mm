@@ -5,7 +5,7 @@ import { getToken } from '@/utils/auth'
 
 export interface ConnectorState {
   connector_id: string; artifact_sha256: string; snapshot: string
-  authentication: 'none' | 'basic' | 'bearer' | 'api_key'
+  authentication: 'none' | 'basic' | 'bearer' | 'api_key' | 'smtp'
   allowed_schemes: readonly string[]; path_prefix: string; destination_origin: string | null
   suggested_origin?: string | null
   credential: null | { secret_ref: string; label: string; version: number; revoked: boolean }
@@ -46,11 +46,13 @@ function credential(v: unknown) {
 function state(v: unknown, sha: string): ConnectorState {
   if (!object(v) || v.artifact_sha256 !== sha || typeof v.connector_id !== 'string' || !identifier.test(v.connector_id)
       || typeof v.snapshot !== 'string' || !digest.test(v.snapshot) || !strings(v.allowed_schemes, 2)
-      || v.allowed_schemes.some(s => !['http', 'https'].includes(s)) || typeof v.path_prefix !== 'string'
+      || v.allowed_schemes.some(s => !(v.authentication === 'smtp' ? ['smtp+starttls', 'smtps'] : ['http', 'https']).includes(s))
+      || typeof v.path_prefix !== 'string'
+      || (v.authentication === 'smtp' && (!v.allowed_schemes.length || v.path_prefix !== '/send'))
       || !strings(v.affected_connector_ids) || !strings(v.reasons)
       || (v.destination_origin !== null && typeof v.destination_origin !== 'string')
       || (v.suggested_origin != null && (typeof v.suggested_origin !== 'string' || v.suggested_origin.length > 512))
-      || !['none','basic','bearer','api_key'].includes(String(v.authentication))
+      || !['none','basic','bearer','api_key','smtp'].includes(String(v.authentication))
       || !['unconfigured','configured','disabled','unavailable'].includes(String(v.state))
       || !['not_granted','granted','stale'].includes(String(v.authority))) fail()
   return { connector_id: v.connector_id, artifact_sha256: sha, snapshot: v.snapshot,
@@ -71,7 +73,7 @@ export function readConnectorSettings(v: unknown, sha: string): ConnectorSetting
   return { module_id: v.module_id, artifact_sha256: sha, snapshot: v.snapshot, encryption_available: v.encryption_available,
     installation_id: v.installation_id as number | null, review_ui_preparation_required: v.review_ui_preparation_required,
     connectors, credentials: v.credentials.map(c => {
-      if (!object(c) || !['basic','bearer','api_key'].includes(String(c.authentication))) fail()
+      if (!object(c) || !['basic','bearer','api_key','smtp'].includes(String(c.authentication))) fail()
       return { ...credential(c), authentication: c.authentication as string }
     }) }
 }

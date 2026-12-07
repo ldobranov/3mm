@@ -184,6 +184,10 @@ poll every second by default. Choose independent, bounded UI/data intervals;
 stop unnecessary browser polling when hidden or unmounted. Permission loss and
 provider loss need explicit UI states, not generic success or automatic approval.
 
+For email alerts, use the [optional CAP12 notification connector](EXTENSION_PLATFORM_V2_PUBLIC_CONTRACTS.md#cap12--smtp-notifications).
+Do not package a separate Linux mailer, store the SMTP password in application
+data, or request unrestricted network access.
+
 ## Build the interface from shared controls
 
 Use Vue 3 and TypeScript with the existing public components, not a new UI library

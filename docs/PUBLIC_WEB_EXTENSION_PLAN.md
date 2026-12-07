@@ -148,7 +148,10 @@ the compiled UI route in `routes`: use `audience: "operator"` and a named
 application permission, or `"administrator"` for an admin-only screen. Keep
 staff operations in their authenticated audience. The public listener never
 mounts the compiled screen. This profile does not add kiosk/widgets, hardware,
-connectors, delegated operations or access to other applications' data.
+HTTP connectors, delegated operations or access to other applications' data.
+The only outbound exception is a separately approved, optional
+[CAP12 mail notification](EXTENSION_PLATFORM_V2_PUBLIC_CONTRACTS.md#cap12--smtp-notifications)
+to an administrator-configured mailbox. The public form gets no mail endpoint.
 
 The staff UI may declare [private files v2](APPLICATION_FILES.md) for a
 specific authenticated route. Use separate read and write human permissions

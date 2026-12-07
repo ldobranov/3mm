@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -79,6 +80,7 @@ def _fernet() -> Fernet:
 def validate_credential(kind: str, value: dict[str, str]) -> dict[str, str]:
     allowed = {
         "basic": {"username", "password"},
+        "smtp": {"username", "password", "recipient", "origin"},
         "bearer": {"token"},
         "api_key": {"value", "header"},
     }
@@ -87,6 +89,19 @@ def validate_credential(kind: str, value: dict[str, str]) -> dict[str, str]:
     normalized = {key: item.strip() for key, item in value.items()}
     if any(not item or len(item) > 4096 for item in normalized.values()):
         raise ApplicationSecretError("Credential values are empty or too large")
+    if kind == "smtp":
+        # One plain mailbox per envelope address. No display names, lists,
+        # comments, quoted locals or header/command control characters.
+        for field in ("username", "recipient"):
+            address = normalized[field]
+            local, _, domain = address.partition("@")
+            if (len(address) > 254 or len(local) > 64 or not domain or "." not in domain
+                    or any(not re.fullmatch(r"[a-zA-Z0-9_+%-]+", segment) for segment in local.split("."))
+                    or any(not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+                           for label in domain.split("."))):
+                raise ApplicationSecretError("Invalid SMTP mailbox")
+        if not normalized["password"].isascii() or not normalized["password"].isprintable():
+            raise ApplicationSecretError("Invalid SMTP credential")
     if kind == "api_key":
         header = normalized["header"]
         if not header.lower().startswith("x-") or any(

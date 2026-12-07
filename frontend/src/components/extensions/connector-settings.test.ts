@@ -12,6 +12,17 @@ it('projects only redacted credential metadata, rejecting foreign artifacts', ()
   expect(JSON.stringify(readConnectorSettings(value, settingsSha))).not.toContain('must-not-return')
   expect(() => readConnectorSettings(value, 'c'.repeat(64))).toThrow('unavailable')
 })
+it('accepts the mail profile without leaking account fields or mixing it with HTTP', () => {
+  const base = connectorSettings()
+  const mail = { ...base.connectors[0], authentication: 'smtp', path_prefix: '/send',
+    allowed_schemes: ['smtp+starttls', 'smtps'], recipient: 'hidden@example.test' }
+  const parse = (overrides = {}) => readConnectorSettings({ ...base, connectors: [{ ...mail, ...overrides }] }, settingsSha)
+  expect(parse().connectors[0]?.authentication).toBe('smtp')
+  expect(JSON.stringify(parse())).not.toContain('hidden@example.test')
+  expect(() => parse({ allowed_schemes: ['http', 'smtps'] })).toThrow('unavailable')
+  expect(() => parse({ authentication: 'basic' })).toThrow('unavailable')
+  expect(() => parse({ path_prefix: '/' })).toThrow('unavailable')
+})
 it('prepares only the pinned package and rejects a success reply for different bytes without replay', async () => {
   const send = vi.spyOn(axios, 'request').mockResolvedValue({data:{sha256:'b'.repeat(64)}})
   await expect(createConnectorSettingsClient(settingsSha).prepareUi()).rejects.toThrow()

@@ -613,7 +613,7 @@ class ResolvedCredential(ContextModel):
     owner: AuthorityPrincipal
     secret_ref: SecretRef
     version: Revision
-    credential_kind: Literal["basic", "bearer", "api_key"]
+    credential_kind: Literal["basic", "bearer", "api_key", "smtp"]
     revoked: bool
 
 

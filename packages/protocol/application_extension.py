@@ -469,9 +469,9 @@ class ApplicationEventSubscriptionV1(StrictApplicationModel):
 class ApplicationConnectorV1(StrictApplicationModel):
     connector_id: str = Field(pattern=IDENTIFIER_PATTERN)
     destination_config_key: str = Field(pattern=CONFIG_KEY_PATTERN)
-    allowed_schemes: tuple[Literal["http", "https"], ...] = ("https",)
+    allowed_schemes: tuple[Literal["http", "https", "smtps", "smtp+starttls"], ...] = ("https",)
     path_prefix: str = Field(default="/", pattern=r"^/", max_length=160)
-    authentication: Literal["none", "basic", "bearer", "api_key"] = "none"
+    authentication: Literal["none", "basic", "bearer", "api_key", "smtp"] = "none"
     credential_ref_config_key: str | None = Field(
         default=None,
         pattern=CONFIG_KEY_PATTERN,
@@ -485,6 +485,13 @@ class ApplicationConnectorV1(StrictApplicationModel):
     def validate_connector_semantics(self):
         if len(self.allowed_schemes) != len(set(self.allowed_schemes)):
             raise ValueError("connector schemes must be unique")
+        mail = {"smtps", "smtp+starttls"}
+        if self.authentication == "smtp":
+            if (not self.allowed_schemes or not set(self.allowed_schemes) <= mail
+                    or self.path_prefix != "/send" or not self.supports_mutations):
+                raise ValueError("SMTP requires TLS and the exact send operation")
+        elif mail.intersection(self.allowed_schemes):
+            raise ValueError("SMTP cannot use HTTP credentials")
         has_secret = self.credential_ref_config_key is not None
         if (self.authentication == "none") == has_secret:
             raise ValueError(
@@ -865,10 +872,18 @@ class ApplicationExtensionV1(StrictApplicationModel):
             if actual.digest() != contract.digest():
                 raise ValueError('Query export schemas must match the handler exactly')
         form_operations = [route.form_operation_id for route in self.public_http_routes if route.form_operation_id]
+        mail_scopes = {f'connector:{c.connector_id}' for c in self.connectors if c.authentication == 'smtp'}
+        if not mail_scopes.issubset(self.optional_resources):
+            raise ValueError('SMTP requires separate optional approval')
         if form_operations or self.public_webhook is not None:
+            # A reviewed service may notify an administrator-selected inbox.
+            # This does not grant HTTP, arbitrary recipients or a guest mail API.
+            mail_only = (form_operations and self.routes and self.public_webhook is None
+                         and len(mail_scopes) == len(self.connectors) and set(self.optional_resources) == mail_scopes)
             if (self.platform_requirements or self.platform_permissions
-                    or self.optional_resources or self.peer_receiver or self.peer_bindings or self.event_subscriptions
-                    or self.connectors or self.jobs or self.tasks or self.checkpoints or self.command_bindings
+                    or ((self.optional_resources or self.connectors) and not mail_only)
+                    or self.peer_receiver or self.peer_bindings or self.event_subscriptions
+                    or self.jobs or self.tasks or self.checkpoints or self.command_bindings
                     or self.session_bindings or self.session_providers or self.query_exports or self.query_dependencies
                     or self.storage.relational
                     or any(item.emitted_events for item in self.operations)):

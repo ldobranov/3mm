@@ -270,7 +270,8 @@ def validate_module_package(package: bytes, *, architecture: str | None = None, 
         if any(route.form_operation_id for route in application_extension.public_http_routes) and (
                 manifest.capabilities.provides
                 or manifest.capabilities.consumes or manifest.dependencies
-                or set(manifest.permissions) - {'data.read', 'data.write', 'process.spawn'}):
+                or set(manifest.permissions) - {'data.read', 'data.write', 'process.spawn'}
+                - ({'network.outbound', 'secrets.use'} if application_extension.connectors else set())):
             raise ModulePackageError('Public form profile cannot request additional runtimes or platform resources')
         if application_extension.public_webhook is not None and (
                 set(manifest.runtimes) != {'core'} or manifest.capabilities.provides
@@ -387,6 +388,13 @@ def validate_module_package(package: bytes, *, architecture: str | None = None, 
                 "application configuration references must be string fields: "
                 + ", ".join(invalid_config)
             )
+        for item in application_extension.connectors:
+            if item.authentication == "smtp":
+                keys = {item.destination_config_key, item.credential_ref_config_key}
+                if (len(keys) != 2 or keys.intersection(configuration.get("required", []))
+                        or keys.intersection(manifest.configuration_defaults)
+                        or any("default" in properties[key] for key in keys)):
+                    raise ModulePackageError("SMTP requires distinct optional fields without defaults")
         secret_config = {
             item.credential_ref_config_key
             for item in application_extension.connectors

@@ -18,22 +18,32 @@ const preparingUi = ref(false)
 const pendingKey = `3mm.connector-settings.pending:${props.packageSha}`
 let disposed = false
 const connector = computed(() => data.value?.connectors.find(c => c.connector_id === connectorId.value))
+const smtp = computed(() => connector.value?.authentication === 'smtp')
+const recipient = ref('')
+const validAccount = computed(() => smtp.value ? !!username.value.trim() && !!recipient.value.trim()
+  : connector.value?.authentication !== 'basic' || !!username.value.trim())
 const credentials = computed(() => data.value?.credentials.filter(c => !c.revoked && c.authentication === connector.value?.authentication) ?? [])
 const needsCredential = computed(() => connector.value?.authentication !== 'none' && (mode.value === 'create' || action.value === 'rotate'))
 const canSave = computed(() => !!connector.value && !busy.value && !pending.value && !storageFault.value && !!origin.value.trim()
   && (connector.value.authentication === 'none' || data.value?.encryption_available
     && (mode.value === 'existing' ? !!secretRef.value : !!credentialLabel.value.trim() && !!password.value.trim()
-      && (connector.value.authentication !== 'basic' || !!username.value.trim())
+      && validAccount.value
       && (connector.value.authentication !== 'api_key' || /^x-[a-z0-9-]+$/i.test(header.value)))))
 const canConfirm = computed(() => !busy.value && !pending.value && !storageFault.value && confirmed.value && connector.value?.credential
   && (action.value === 'revoke' || data.value?.encryption_available && !!password.value.trim()
-    && (connector.value.authentication !== 'basic' || !!username.value.trim())
+    && validAccount.value
     && (connector.value.authentication !== 'api_key' || /^x-[a-z0-9-]+$/i.test(header.value))))
 const errorLabels = { access_denied: 'actor', invalid_request: 'invalid', conflict: 'stale',
   unavailable: 'failed', unconfirmed: 'uncertain', stop_required: 'stopFirst', ui_not_confirmed: 'uiNotConfirmed' } as const
 const errorLabel = computed(() => errorLabels[message.value as keyof typeof errorLabels] ?? 'failed')
 
-function clearCredential() { username.value = ''; password.value = ''; credentialLabel.value = ''; header.value = 'X-API-Key' }
+function clearCredential() { username.value = ''; recipient.value = ''; password.value = ''; credentialLabel.value = ''; header.value = 'X-API-Key' }
+function gmail() {
+  clearCredential()
+  origin.value = 'smtp+starttls://smtp.gmail.com:587'
+  mode.value = 'create'
+  credentialLabel.value = 'Gmail'
+}
 function choose() {
   clearCredential(); action.value = 'save'; confirmed.value = false; applied.value = false
   origin.value = connector.value?.destination_origin ?? connector.value?.suggested_origin ?? ''
@@ -101,6 +111,7 @@ function changeAction(next: 'rotate' | 'revoke') {
   clearCredential(); action.value = next; confirmed.value = false; applied.value = false
 }
 function credential(): Record<string, string> {
+  if (smtp.value) return { username: username.value, password: password.value, recipient: recipient.value }
   return connector.value?.authentication === 'basic' ? { username: username.value, password: password.value }
     : connector.value?.authentication === 'api_key' ? { header: header.value, value: password.value }
       : { token: password.value }
@@ -210,12 +221,19 @@ onBeforeUnmount(() => { disposed = true; clearCredential() })
           <p v-if="data.review_ui_preparation_required">{{ label('uiHelp') }}</p>
           <UiButton :disabled="busy || storageFault" class="connector-review-start" @click="reviewStart">{{ label(data.review_ui_preparation_required ? 'prepareReview' : 'reviewStart') }}</UiButton>
         </div>
-        <p class="ui-help">{{ label('path') }}: <code>{{ connector.path_prefix }}</code> · {{ connector.allowed_schemes.join(', ') }}</p>
+        <template v-if="smtp">
+          <strong>{{ label('mail') }}</strong>
+          <p class="ui-help">{{ label('mailHelp') }}</p>
+          <UiButton v-if="action === 'save' && connector.allowed_schemes.includes('smtp+starttls')"
+            class="connector-gmail" type="button" :disabled="busy" @click="gmail">{{ label('gmail') }}</UiButton>
+        </template>
+        <p v-else class="ui-help">{{ label('path') }}: <code>{{ connector.path_prefix }}</code> · {{ connector.allowed_schemes.join(', ') }}</p>
         <p v-if="!data.encryption_available && connector.authentication !== 'none'" class="connector-error" role="alert">{{ label('key') }}</p>
         <form class="ui-stack" autocomplete="off" @submit.prevent="save">
           <template v-if="action === 'save'">
             <label class="ui-field">{{ label('origin') }}
-              <input v-model="origin" class="ui-control connector-origin" type="url" :disabled="busy" required placeholder="https://example.com" />
+              <input v-model="origin" class="ui-control connector-origin" type="url" :disabled="busy" required
+                :placeholder="smtp ? 'smtps://mail.example.com:465' : 'https://example.com'" />
               <small v-if="!connector.destination_origin && connector.suggested_origin && origin === connector.suggested_origin">{{ label('suggestion') }}</small>
             </label>
             <template v-if="connector.authentication !== 'none'">
@@ -241,13 +259,16 @@ onBeforeUnmount(() => { disposed = true; clearCredential() })
             <label class="ui-check"><input v-model="confirmed" class="connector-confirm" type="checkbox" :disabled="busy" /> {{ label('confirm') }}</label>
           </template>
           <template v-if="needsCredential && action !== 'revoke'">
-            <label v-if="connector.authentication === 'basic'" class="ui-field">{{ label('username') }}
-              <input v-model="username" class="ui-control connector-username" :disabled="busy" autocomplete="off" maxlength="4096" required />
+            <label v-if="smtp || connector.authentication === 'basic'" class="ui-field">{{ label(smtp ? 'sender' : 'username') }}
+              <input v-model="username" :type="smtp ? 'email' : 'text'" class="ui-control connector-username" :disabled="busy" autocomplete="off" maxlength="4096" required />
+            </label>
+            <label v-if="smtp" class="ui-field">{{ label('recipient') }}
+              <input v-model="recipient" type="email" class="ui-control connector-recipient" :disabled="busy" autocomplete="off" maxlength="254" required />
             </label>
             <label v-if="connector.authentication === 'api_key'" class="ui-field">{{ label('header') }}
               <input v-model="header" class="ui-control connector-api-header" :disabled="busy" maxlength="128" required />
             </label>
-            <label class="ui-field">{{ label(connector.authentication === 'basic' ? 'password' : 'token') }}
+            <label class="ui-field">{{ label(smtp ? 'mailPassword' : connector.authentication === 'basic' ? 'password' : 'token') }}
               <input v-model="password" class="ui-control connector-password" type="password" :disabled="busy" autocomplete="new-password" maxlength="4096" required />
             </label>
           </template>

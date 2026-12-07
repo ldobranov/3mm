@@ -464,6 +464,67 @@ state/environment; SDK Runtime remains AF_UNIX/PrivateNetwork-only. Initial
 Core/schema/unit/component activation must be coordinated; an old incompatible
 set fails readiness. This local package does not perform that installed rollout.
 
+### CAP12 — SMTP notifications
+
+This is an optional **application service** permission, including for a mixed
+public form and authenticated staff screen. It does not enable arbitrary HTTP,
+open a guest mail route, install a daemon per app or give the service a password.
+An approved service can send messages triggered by visitors. Keep the business
+decision and abuse checks in the application. Do not relay arbitrary visitor text.
+
+Declare SDK 1.3 and this application-extension fragment (choose your own ID):
+
+```json
+{
+  "optional_resources": ["connector:notify"],
+  "connectors": [{
+    "connector_id": "notify", "authentication": "smtp",
+    "allowed_schemes": ["smtp+starttls", "smtps"],
+    "path_prefix": "/send", "supports_mutations": true,
+    "destination_config_key": "MAIL_SERVER", "credential_ref_config_key": "MAIL_KEY"
+  }]
+}
+```
+
+Add manifest permissions `network.outbound` and `secrets.use`. Declare
+`MAIL_SERVER` and `MAIL_KEY` as **optional** string configuration properties,
+the latter with `"x-3mm-secret-reference": true`. No defaults or required keys.
+In Extensions → application settings choose Gmail or enter a server such as
+`smtps://mail.example.com:465` or `smtp+starttls://mail.example.com:587`.
+Use a trusted administration connection. The login is also the sender address.
+Give the encrypted account a label; enter one recipient and the password. For
+Gmail use an app password if the account permits it. Saving sends nothing.
+Review and explicitly select this connector, independently of public access.
+Changing server requires fresh credentials. Rotate the credential to change
+recipient or password; review again. Do not reuse a human login for the worker.
+
+After committing the business transaction, in bounded service work, use the
+existing SDK. Generate `notification_uuid` once per intended message, persist it
+with the business event and use the same value for both identifiers. A staff
+test button should require a privileged application operation and send fixed
+test text through the same approved connector.
+
+```python
+import json
+
+key = "connector_" + notification_uuid.hex
+result = application.platform.connector_request(
+    "notify", method="POST", path="/send", request_id=key, idempotency_key=key,
+    body=json.dumps({"subject": subject, "text": text}, ensure_ascii=False).encode("utf-8"),
+)
+```
+
+Only a nonempty single-line subject (180 printable characters) and plain text
+(16 KiB UTF-8) are accepted. The entire JSON is limited to 32 KiB or the smaller
+declared cap. No headers, recipients, attachments or HTML options. A
+`succeeded` receipt means the SMTP server accepted the message, not inbox delivery.
+`http_status` is null. Do not generate a new ID after an unknown result or
+automatic timeout. Duplicate IDs return the original receipt without another
+attempt. Missing permission or delivery failure must not undo the business event.
+Treat `smtp_tls`, `smtp_auth` and `smtp_refused` as redacted transport diagnostics.
+Use the matching connector worker on upgrades; an older HTTP-only worker
+cannot submit mail. Applications without a declaration are unchanged.
+
 ## Admin operational-status response relay, 2026-10-23 (P4d4)
 
 `GET /api/v1/application-extensions/{module_id}/operational-status` keeps its

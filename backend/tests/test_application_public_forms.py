@@ -128,10 +128,12 @@ def form_stack(installed, monkeypatch, request):
         from backend.tests.mixed_form_fixture import build_mixed as build
     elif profile == 'staff-files':
         from backend.tests.mixed_form_fixture import build_staff_files as build
+    elif profile == 'mail':
+        from backend.tests.mixed_form_fixture import build_mail_form as build
     blob = build()
     assert build() == blob
     package = validate_module_package(blob)
-    if profile in {'mixed', 'staff-files'}:
+    if profile in {'mixed', 'staff-files', 'mail'}:
         from backend.artifacts.compiled_ui import compile_ui_package
         monkeypatch.setenv('COMPILED_UI_ARTIFACTS_DIR', str(s.root/'compiled'))
         s.ui_build = compile_ui_package(blob, package)
@@ -174,7 +176,7 @@ def form_stack(installed, monkeypatch, request):
                 time.sleep(.02)
 
             pilot = WebhookPilotClient('/webhooks/pilot', base/'unavailable.sock') if profile == 'webhook-neighbor' else None
-            s.form_url = cleanup.enter_context(public_surface(base, keys, guest_forms=profile in ('guest', 'mixed', 'staff-files'), webhook_pilot=pilot))
+            s.form_url = cleanup.enter_context(public_surface(base, keys, guest_forms=profile in ('guest', 'mixed', 'staff-files', 'mail'), webhook_pilot=pilot))
             s.form_db = instance/'data/state.sqlite3'
             s.form_keys = keys
             yield s

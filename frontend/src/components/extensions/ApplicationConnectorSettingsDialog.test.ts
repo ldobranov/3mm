@@ -45,6 +45,29 @@ async function draft(wrapper: ReturnType<typeof mount>) {
 }
 
 describe('Core-owned connector settings', () => {
+  it('offers Gmail without sending or granting and clears both mailboxes after submission', async () => {
+    const settings = connectorSettings()
+    Object.assign(settings.connectors[0]!, { authentication: 'smtp', allowed_schemes: ['smtp+starttls', 'smtps'], path_prefix: '/send' })
+    client.inspect.mockResolvedValueOnce(settings)
+    const wrapper = await render()
+    await wrapper.get('.connector-gmail').trigger('click')
+    expect((wrapper.get('.connector-origin').element as HTMLInputElement).value).toBe('smtp+starttls://smtp.gmail.com:587')
+    expect(client.save).not.toHaveBeenCalled()
+    await wrapper.get('.connector-username').setValue('sender@example.test')
+    await wrapper.get('.connector-password').setValue('dummy-test-only')
+    expect(wrapper.get('.connector-save').attributes('disabled')).toBeDefined()
+    await wrapper.get('.connector-recipient').setValue('ops@example.test')
+    let captured
+    client.save.mockImplementationOnce(async (_id, request) => {
+      captured = request.credential
+      return { request_id: request.request_id, status: 'unknown' as const }
+    })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(captured).toEqual({ username: 'sender@example.test', password: 'dummy-test-only', recipient: 'ops@example.test' })
+    expect(JSON.stringify(sessionStorage)).not.toMatch(/dummy-test-only|example\.test/)
+    expect(wrapper.emitted('reviewStart')).toBeUndefined()
+  })
   it.each(['ready','prepared','lost','still missing','changed'] as const)(
     'opens the review only after explicit, confirmed preparation: %s', async scenario => {
       const saved = connectorSettings()

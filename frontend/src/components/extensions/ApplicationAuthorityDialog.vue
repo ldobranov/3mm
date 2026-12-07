@@ -22,9 +22,10 @@ const base = `/api/v1/application-extensions/${encodeURIComponent(props.moduleId
 const preview = ref<ApplicationConsentPreview | null>(null)
 const startResult = ref<'' | 'started' | 'startUnknown' | 'accessNotEffective'>('')
 const connections = computed(() => (preview.value?.resources.connectors ?? []).flatMap(item => {
-  const c = item as { declaration?: { connector_id?: string; supports_mutations?: boolean }; stored?: { destination_origin?: string } }
+  const c = item as { declaration?: { connector_id?: string; supports_mutations?: boolean; authentication?: string }; stored?: { destination_origin?: string } }
   return c?.declaration?.connector_id && c.stored?.destination_origin
-    ? [{ id: c.declaration.connector_id, origin: c.stored.destination_origin, writes: c.declaration.supports_mutations === true }] : []
+    ? [{ id: c.declaration.connector_id, origin: c.stored.destination_origin, writes: c.declaration.supports_mutations === true,
+         mail: c.declaration.authentication === 'smtp' }] : []
 }))
 const status = ref<AuthorityStatus | null>(null)
 const selected = ref<string[]>([]), selectedUser = ref<string[]>([])
@@ -177,6 +178,8 @@ function choose(scope: string, event: Event, user = false) {
 }
 function close() { if (!busy.value) emit('close') }
 function scopeName(scope: string) {
+  const mail = connections.value.find(c => c.mail && scope === 'connector:' + c.id)
+  if (mail) return [mail.id, mail.origin, connectorLabel('mailScope')].join(' · ')
     const fileLabels: Record<string, AuthorityLabel> = { storage_private_files_read: 'fileRead', storage_private_files_write: 'fileWrite',
       storage_private_files_publish: 'filePublish', storage_private_files_transform: 'fileTransform' }
     const fileLabel = fileLabels[scope.replace(':', '_')]
@@ -225,7 +228,7 @@ function prepareChanges() {
           <label v-for="c in connections" :key="c.id" class="ui-check">
             <input type="checkbox" :value="'connector:' + c.id" :checked="selected.includes('connector:' + c.id)"
               :disabled="busy || expired" @change="choose('connector:' + c.id, $event)" />
-            <span>{{ c.id }} · {{ c.origin }} · {{ connectorLabel(c.writes ? 'readWrite' : 'readOnly') }}</span>
+            <span>{{ c.id }} · {{ c.origin }} · {{ connectorLabel(c.mail ? 'mailScope' : c.writes ? 'readWrite' : 'readOnly') }}</span>
           </label>
         </section>
         <p class="authority-status" role="status">{{ label(savedLabel) }}</p>

@@ -1,9 +1,10 @@
-"""Destination-restricted HTTP connector broker for supervised applications."""
+"""Destination-restricted HTTP and notification broker for supervised applications."""
 
 from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import re
 from datetime import UTC, datetime
 from dataclasses import dataclass
@@ -70,6 +71,11 @@ def validate_destination_origin(origin: str, allowed_schemes: tuple[str, ...]) -
     if port is not None and not 1 <= port <= 65535:
         raise ApplicationConnectorError("Connector destination port is invalid")
     host = parsed.hostname.lower()
+    if parsed.scheme in {"smtp+starttls", "smtps"}:
+        if (not port or len(host) > 253 or any(not re.fullmatch(
+                r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in host.split("."))
+                or origin != f"{parsed.scheme}://{host}:{port}"):
+            raise ApplicationConnectorError("SMTP requires a canonical host and explicit port")
     rendered_host = f"[{host}]" if ":" in host else host
     return f"{parsed.scheme}://{rendered_host}{f':{port}' if port else ''}"
 
@@ -157,6 +163,8 @@ def bind_application_connector(
         )
         if secret is None or secret.credential_kind != plan.authentication:
             raise ApplicationConnectorError("Connector credential is unavailable or incompatible")
+        if plan.authentication == "smtp" and decrypt_secret_reference(secret)["origin"] != plan.destination_origin:
+            raise ApplicationConnectorError("SMTP credential belongs to a different server")
     elif plan.secret_ref is not None:
         raise ApplicationConnectorError("Unauthenticated connector cannot use a credential")
     binding = db.scalar(
@@ -238,6 +246,20 @@ def prepare_connector_request(
         raise ApplicationConnectorError('Application resource grant is unavailable or stale') from None
 
 
+def _mail_message(body):
+    from backend.applications.authority.context import _unique_object
+    try:
+        data = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object)
+        if (not isinstance(data, dict) or set(data) != {"subject", "text"}
+                or not all(isinstance(v, str) and v.strip() for v in data.values())
+                or len(data["subject"]) > 180 or not data["subject"].isprintable()
+                or "\0" in data["text"] or len(data["text"].encode()) > 16384):
+            raise ValueError()
+        return data
+    except (ValueError, RecursionError):
+        raise ApplicationConnectorError("Invalid notification message") from None
+
+
 def _prepare_connector_request(db, installation, *, connector_id, request_id, method,
         path, headers, body, idempotency_key, dispatch_metadata, release_authority):
     if not installation.enabled or installation.status != "active":
@@ -284,15 +306,26 @@ def _prepare_connector_request(db, installation, *, connector_id, request_id, me
         if key.lower() not in SAFE_REQUEST_HEADERS or not isinstance(value, str) or len(value) > 1024:
             raise ApplicationConnectorError("Connector request header is not allowed")
         normalized_headers[key] = value
+    mail = None
+    if connector.authentication == "smtp":
+        if (release_authority.compatibility or normalized_method != "POST" or path != "/send"
+                or headers or len(body) > 32768 or idempotency_key != request_id):
+            raise ApplicationConnectorError("SMTP requires one reviewed send with a stable request identity")
+        mail = _mail_message(body)
     if connector.authentication != "none":
         secret = db.get(ApplicationSecretReference, binding.secret_reference_id)
-        if secret is None or secret.application_installation_id != installation.id:
+        if (secret is None or secret.application_installation_id != installation.id
+                or secret.credential_kind != connector.authentication):
             raise ApplicationConnectorError("Connector credential is unavailable")
         try:
             credential = decrypt_secret_reference(secret)
         except ApplicationSecretError as exc:
             raise ApplicationConnectorError(str(exc)) from exc
-        if connector.authentication == "basic":
+        if mail is not None:
+            if credential["origin"] != origin:
+                raise ApplicationConnectorError("SMTP credential belongs to a different server")
+            mail.update(credential)
+        elif connector.authentication == "basic":
             normalized_headers["Authorization"] = "Basic " + base64.b64encode(
                 (credential["username"] + ":" + credential["password"]).encode()).decode("ascii")
         elif connector.authentication == "bearer":
@@ -318,6 +351,9 @@ def _prepare_connector_request(db, installation, *, connector_id, request_id, me
     db.add(attempt)
     db.commit()
     release_authority()  # Never hold key/guard locks over external HTTP I/O.
+    if mail is not None:
+        return {"attempt_id": attempt.id, "method": "POST", "smtp": mail,
+                "timeout_seconds": connector.timeout_seconds}
     return {"attempt_id": attempt.id, "method": normalized_method,
         "url": f"{origin}{path}", "headers": normalized_headers,
         "body_base64": base64.b64encode(body).decode("ascii"),
