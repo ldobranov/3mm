@@ -7,6 +7,9 @@
 - Deliver one meaningful, bounded result. Finish at the agreed acceptance point.
 - Implement general Core mechanisms; extensions must not require a special Core
   change for every task. Never hardcode concrete module/extension names in Core.
+- In this Core project, work on the platform only. Product applications and
+  website integrations are developed in their own projects/chats. Discuss their
+  requirements here to verify Core contracts, not to implement the applications.
 - Record unrelated findings briefly; expand scope only for a demonstrated blocker
   or the user's instruction. Do not reopen accepted work from historical reports.
 - Keep independently developed work within its agreed integration scope.

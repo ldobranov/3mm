@@ -1,13 +1,81 @@
 # Current working state
 
-Updated: 2026-11-30. For older decisions, see the [history through November 25](WORKING_STATE_HISTORY_2026-11-25.md)
+Updated: 2026-12-07. For older decisions, see the [history through November 25](WORKING_STATE_HISTORY_2026-11-25.md)
 and the [November 26 handoff](https://github.com/ldobranov/3mm/blob/8d3ecdb1d2dfad430892bc45680fd3b80b02758f/docs/WORKING_STATE.md).
 
 ## Active task and next result
 
-**0.3.22 release scope:** CAP06 and package proposals (C1a/C1b) were integrated
-at `f338cf7`; [CI #258](https://github.com/ldobranov/3mm/actions/runs/46367928151) passed.
-CAP15/Cockpit is excluded. The next product check is the independent Monitor pilot below.
+**Local [0.3.23 candidate](RELEASE_NOTES_0.3.23.md), not published.** CAP10/11
+(`343e604`) and [CAP12 email](EXTENSION_PLATFORM_V2_PUBLIC_CONTRACTS.md#cap12--smtp-notifications)
+(`8cdbd6b`) exclude CAP15/Cockpit. The application project must declare the
+optional connector, reuse a durable message ID, and retire its external mailer
+before enabling the new path. No product, Pi, real mailbox or grant was changed.
+Next: check the adapted application with a matching connector worker on an
+isolated installation. Push, CI, tagging and publication remain separate gates.
+
+Local evidence: CAP10/11 (44 Python, 39 UI passed), connector/permissions and
+release checks (559 passed; 15 worker startups blocked by a missing shared
+library in isolated Python 3.13). The worker/component rerun on Python 3.12
+passed 51, including those 15. Tests requiring distinct system users were
+skipped without root. Final package-validation and authoring checks passed 96;
+both packaged TLS modes passed against loopback only. UI: 65 passed plus a
+connector parser rerun (6 passed including one new case), type-check and build;
+Firefox checked the Bulgarian dialog with simulated settings at 1280 and 390 px.
+
+## Previous verified work
+
+**CAP10 pilot — one public form and a private staff screen.**
+One reviewed package can serve both from the same application-owned database.
+Only the separate, explicitly enabled form is public; staff access remains
+authenticated. On an isolated, loopback-only Debian 13.7 copy of 0.3.22 with
+the candidate overlaid, a neutral packaged service and its compiled operator
+route passed the guest/staff race (one durable claim), discarded-response
+replay (same private number, no duplicate), and public shutdown (guest GET/POST
+refused, authorized non-admin staff can still inspect, cancel and reclaim).
+These were HTTP/operation checks, not a browser run of either product. See the
+[declaration and consent contract](PUBLIC_WEB_EXTENSION_PLAN.md#cap10--one-public-form-and-a-private-staff-screen).
+
+**Product handoff and acceptance:** The Reservations project received the checked
+CAP10 overlay (`6114b18c67e7`). Real Firefox on a separate Debian 13.7 installation
+found that Reservations 1.1.0 sent a charset suffix and got HTTP 415. The app
+project corrected the form submission and the staff refresh in 1.1.1 (ZIP
+SHA-256 `9467b6cf9f9ab710bee45cdda008ff248866ea6e59a775eb4e11a6123502cc09`).
+The guest route refused access before explicit lab consent. In two independent
+browser races, each pair of guests requested the same sector/day; each time
+only one booking was made (200/429) and only the winner saw its number.
+With no manual reload, confirmation to occupied took 3.86/0.88 s on the
+view-only reception display and 0.47/3.64 s on the ordinary staff map. After
+staff cancellation the display showed free in 1.53/1.47 s. These are local
+measurements, not a network-wide latency guarantee.
+
+**Device handoff:** The earlier CAP10 deploy staged only the 1.1.1 package.
+The owner subsequently confirmed booking, cancellation and a map by URL on
+1.1.1. At the next preflight Reservations **1.1.2** was already active.
+
+**CAP11 — private staff files in a mixed public-form application.** Core now
+accepts explicitly declared file-contract-v2 staff routes alongside one guest
+form. Fresh file scopes are unchecked. An isolated Debian 13.7 lab confirmed
+independent opt-in, staff upload and checksum-bound replacement, view-only
+read, denial to guests and the native service caller, and removal of file
+access without disabling the form. See the [authoring contract](APPLICATION_FILES.md).
+Only four Core sources changed in the local device build
+`local-cap11-ee9854b6f58520ac328f`; previous is `local-cap10-2546e522374059ee0948`.
+After the standard deployment Core, Agent, admin web, site and the existing
+1.1.2 app were available. Catalog, grants, application configuration, public
+listener and five application-table fingerprints matched the preflight.
+No product package was installed, no access approved and no release published.
+The current app host has no optional Pillow provider. The app project owns the
+1.1.3 map upload, in-place editing and dependency-aware deletion. The exact
+1.1.3 ZIP (`3e06bd8185aa0c59d5dfa35c9596d375f63a86b5bee60d89e2beff4915556222`)
+passed Core package admission and real staff-UI compilation on the isolated
+Debian, without requesting an image-transform provider. The owner will upload
+and test the product on Raspberry; no live deletion or booking was attempted.
+
+**Published [v0.3.22](https://github.com/ldobranov/3mm/releases/tag/v0.3.22):**
+CAP06 and C1a/C1b passed [CI #258](https://github.com/ldobranov/3mm/actions/runs/46367928151);
+release commit `7a72aa4` passed [CI #259](https://github.com/ldobranov/3mm/actions/runs/46475908244)
+and [Release #84](https://github.com/ldobranov/3mm/actions/runs/46482732860). The public
+stable release has five archives, three matching manifests and SHA256SUMS; CAP15/Cockpit is excluded.
 
 **CAP06 — connection setup and reviewed startup.**
 From the Extensions card an administrator can configure a connector before the first
@@ -184,6 +252,13 @@ the required CoinGecko address did not grant its use. The copy was stopped;
 this run used neither the Pi nor hardware interfaces. Future installs select
 the latest stable tag once; repeat this walkthrough for a new release before
 calling that version verified.
+
+**0.3.22 technical rehearsal (not independent acceptance):** the public guide
+selected v0.3.22 on fresh Debian 13 x86-64. One Setup submission and login led
+from Devices to Extensions with no seeded menu. The separate Monitor 0.8.4 ZIP
+produced a new Coinbase BTC/USD quote of 58,222.66 about 52 s after one approval.
+Read-only inspection confirmed only `connector:coinbase` and `monitor_configure`;
+Core and Agent returned 200. The disposable guest was stopped. No Pi was contacted.
 
 **Next: one independent pilot participant (not yet accepted).** Start with the
 [Standalone walkthrough](INSTALLATION_GUIDE.md#standalone-pilot-latest-stable-core-to-a-monitor-quote)
