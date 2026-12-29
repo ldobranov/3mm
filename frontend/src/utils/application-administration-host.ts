@@ -1,6 +1,10 @@
 // Private Core transport for explicitly declared administrator reads.
 import { resourceDiscovery, resourceScope } from './application-resources-host'
-import { ApplicationHostError, type ApplicationAdministration, type ApplicationAdministrationRead,
+import { i18n } from './i18n'
+import type { HostOrigin, HostDestinationPlan, HostDestinationSource, HostNetworkTarget, HostPolicyEntry,
+  HostPolicyPlan, HostLifecycleEntry, HostRetirementPlan } from '../extension-ui/application-v1'
+import type { HostProvider, HostRoute, HostRouteTemplate, HostRoutePublisher, HostRouteStatus, HostSecurity, HostOperation, HostPlan, HostReceipt } from '../extension-ui/application-v1'
+import { ApplicationHostError, type ApplicationAdministration, type ApplicationAdministrationRead, type ApplicationHostInventory,
   type ApplicationPayload, type ApplicationAdministrationAction, type ApplicationCapabilityInvocation, type ApplicationCommandReceipt, type ApplicationCommand, type ApplicationCapability, type ApplicationCapabilityState, type ApplicationModulePackage, type ApplicationDevice, type ApplicationDeviceDetail, type ApplicationHostInfo,
 } from '../extension-ui/application-v1'
 
@@ -8,6 +12,38 @@ const object = (v: unknown): v is Record<string, unknown> => v !== null && typeo
 const nullableText = (v: unknown) => v === null || typeof v === 'string'
 const DEVICE = /^dev_[a-f0-9]{32}$/
 function invalid(): never { throw new ApplicationHostError('unavailable') }
+function inventory(v: unknown): ApplicationHostInventory {
+  const transports = ['tcp', 'tcp6', 'udp', 'udp6']
+  const states = ['active', 'inactive', 'activating', 'deactivating', 'reloading', 'failed', 'not_found', 'unknown']
+  const modes = ['enabled', 'disabled', 'static', 'masked', 'enabled-runtime', 'masked-runtime']
+  if (!object(v) || v.schema_version !== 1 || typeof v.observed_at !== 'string'
+      || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(v.observed_at)
+      || !Number.isFinite(Date.parse(v.observed_at)) || typeof v.revision !== 'string' || !/^[a-f0-9]{64}$/.test(v.revision)
+      || !Array.isArray(v.services) || !v.services.length || v.services.length > 16
+      || !Array.isArray(v.listeners) || v.listeners.length > 256
+      || !Array.isArray(v.incomplete_tables) || v.incomplete_tables.length > 4
+      || !v.incomplete_tables.every(t => transports.includes(t))) invalid()
+  const ids = new Set<string>()
+  const services = v.services.map(item => {
+    if (!object(item) || typeof item.id !== 'string' || !/^[a-z0-9][a-z0-9_.-]{0,62}$/.test(item.id)
+        || ids.has(item.id) || typeof item.state !== 'string' || !states.includes(item.state)
+        || (item.startup !== null && (typeof item.startup !== 'string' || !modes.includes(item.startup)))
+        || (item.package_version !== null && (typeof item.package_version !== 'string'
+          || !/^[0-9][a-zA-Z0-9+.:~_-]{0,95}$/.test(item.package_version)))
+        || item.ownership !== 'unknown') invalid()
+    ids.add(item.id)
+    return { id: item.id, state: item.state, startup: item.startup, package_version: item.package_version,
+      ownership: item.ownership } as ApplicationHostInventory['services'][number]
+  })
+  const listeners = v.listeners.map(item => {
+    if (!object(item) || typeof item.transport !== 'string' || !transports.includes(item.transport)
+        || typeof item.port !== 'number' || !Number.isInteger(item.port) || item.port < 1 || item.port > 65535
+        || typeof item.scope !== 'string' || !['any', 'interface', 'loopback'].includes(item.scope)) invalid()
+    return { transport: item.transport, port: item.port, scope: item.scope } as ApplicationHostInventory['listeners'][number]
+  })
+  return { schema_version: 1, revision: v.revision, observed_at: v.observed_at,
+    services, listeners, incomplete_tables: [...v.incomplete_tables] }
+}
 function device(v: unknown): ApplicationDevice {
   if (!object(v) || typeof v.device_id !== 'string' || !DEVICE.test(v.device_id)
       || !nullableText(v.display_name) || typeof v.role !== 'string' || typeof v.protocol_version !== 'string'
@@ -21,6 +57,7 @@ function device(v: unknown): ApplicationDevice {
     latest_inventory: structuredClone(v.latest_inventory) } as ApplicationDevice
 }
 export function createApplicationAdministration(context: {
+  credentialSlot?(service: string, state: 'ready' | 'pending' | 'disabled' | null): void
   request(path: string, body?: unknown): Promise<unknown>; copyPayload(payload: ApplicationPayload): ApplicationPayload; getInfo(): Promise<ApplicationHostInfo>; live(): void
   ui: { entrypoint_id: string; artifact_sha256: string; built_ui_sha256?: string }
 }): ApplicationAdministration {
@@ -46,6 +83,7 @@ export function createApplicationAdministration(context: {
     const info = await context.getInfo()
     const features: readonly string[] = (write ? info.features.administration_actions : info.features.administration_reads) ?? []
     if (info.audience !== 'administrator' || !features.includes(name)) throw new ApplicationHostError('access_denied')
+    return info
   }
   async function get(name: ApplicationAdministrationRead, path: string) {
     await allowed(name)
@@ -69,7 +107,401 @@ export function createApplicationAdministration(context: {
       return result
     } catch { throw new ApplicationHostError('unconfirmed') }
   }
+  const destinations = new WeakSet<HostDestinationPlan>()
+  const policies = new WeakSet<HostPolicyPlan>()
+  const retirements = new WeakSet<HostRetirementPlan>()
+  const issued = new WeakSet<HostPlan>()
+  const pending = new WeakSet<HostPlan>()
+  const external = ['tunnel_connect', 'tunnel_create', 'dns_change', 'route_change', 'route_create', 'route_publish', 'access_change']
+  const routeLabel = (v: string) => /^(?!xn--)[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(v)
+  const dns = (v: unknown): v is string => typeof v === 'string' && v.length <= 253
+    && /^(?:(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(v)
+  const suffix = (v: unknown): v is string => dns(v) && v.length <= 190
+  const routeHost = (name: string, v: unknown): v is string => dns(v) && routeLabel(name)
+    && v.startsWith(name + '.') && suffix(v.slice(name.length + 1))
+  const profiled = (op: string) => op === 'configure' || external.includes(op)
+  const serviceName = (v: unknown): v is string => typeof v === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(v)
+  const digest = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
+  const localName = (v: unknown): v is string => typeof v === 'string'
+    && /^(?!xn--)[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\.(?:local|localhost|test|home\.arpa)$/.test(v)
+  const secure = ['tls_issue', 'tls_renew', 'token_activate', 'token_revoke']
+  async function serviceRequest(stage: 'preview' | 'apply' | 'receipt' | 'security' | 'provider' | 'confirm', service: string,
+    operation: HostOperation | 'security' | 'provider', id: string, extra: ApplicationPayload = {}) {
+    requestId(id)
+    if (!serviceName(service) || typeof operation !== 'string'
+        || (stage === 'security' || stage === 'provider' ? operation !== stage
+          : !['install', 'start', 'stop', 'restart', 'configure', ...secure, ...external].includes(operation))) {
+      throw new ApplicationHostError('invalid_request')
+    }
+    const info = await allowed(`host.${operation}`, operation !== 'security' && operation !== 'provider')
+    const result = await context.request(`${root}/host/services/${stage}`, {
+      artifact_sha256: context.ui.artifact_sha256, built_ui_sha256: context.ui.built_ui_sha256,
+      service, operation, request_id: id, ...extra,
+    }).catch(error => {
+      if (stage !== 'apply' && stage !== 'confirm' && error instanceof ApplicationHostError && error.code === 'unconfirmed') invalid()
+      throw error
+    })
+    context.live()
+    return { result, info }
+  }
+  async function routeQuery(id: string, service: string | null, path: 'routes' | 'route-templates' | 'route-publishers' = 'routes') {
+    requestId(id)
+    await allowed('host.provider')
+    const result = await context.request(`${root}/host/${path}`, {
+      artifact_sha256: context.ui.artifact_sha256, built_ui_sha256: context.ui.built_ui_sha256,
+      request_id: id, service,
+    })
+    context.live()
+    if (!object(result) || result.request_id !== id) invalid()
+    return result
+  }
+  function label(key: unknown): string | null {
+    if (key === null || (typeof key === 'string' && /^[a-z][a-zA-Z0-9_.-]{0,95}$/.test(key))) return key
+    invalid()
+  }
+  function catalog(rows: unknown, templates: true): readonly HostRouteTemplate[]
+  function catalog(rows: unknown, templates: false): readonly HostRoute[]
+  function catalog(rows: unknown, templates: 'publish'): readonly HostRoutePublisher[]
+  function catalog(rows: unknown, templates: boolean | 'publish'): readonly (HostRoute | HostRouteTemplate | HostRoutePublisher)[] {
+    if (!Array.isArray(rows) || rows.length > 64) invalid()
+    const services = new Set<string>()
+    return Object.freeze(rows.map((row: unknown): HostRoute | HostRouteTemplate | HostRoutePublisher => {
+      if (!object(row) || !serviceName(row.service) || services.has(row.service) || !serviceName(row.target)
+          || !Array.isArray(row.profiles) || row.profiles.length < (templates || row.hostname !== undefined ? 1 : 2)
+          || row.profiles.length > 32) invalid()
+      services.add(row.service)
+      const ids = new Set<string>()
+      const profiles = row.profiles.map((p: unknown) => {
+        if (!object(p) || !serviceName(p.id) || ids.has(p.id)) invalid()
+        ids.add(p.id)
+        return Object.freeze({ id: p.id, label_key: label(p.label_key) })
+      })
+      const common = { service: row.service, target: row.target, label_key: label(row.label_key),
+        description_key: label(row.description_key), profiles: Object.freeze(profiles) }
+      if (templates === 'publish') {
+        if (row.operation !== 'route_publish' || !Array.isArray(row.domains) || !row.domains.length
+            || row.domains.length > 16 || row.profiles.length > 31) invalid()
+        const seen = new Set<string>()
+        const domains = row.domains.map((d: unknown) => {
+          if (!object(d) || !dns(d.domain) || seen.has(d.domain) || typeof d.apex !== 'boolean'
+              || typeof d.subdomains !== 'boolean' || !(d.apex || d.subdomains)) invalid()
+          seen.add(d.domain)
+          return Object.freeze({ domain: d.domain, apex: d.apex, subdomains: d.subdomains })
+        })
+        return Object.freeze({ ...common, operation: row.operation, domains: Object.freeze(domains) })
+      }
+      if (templates) {
+        if (row.operation !== 'route_create' || !suffix(row.suffix)) invalid()
+        return Object.freeze({ ...common, operation: row.operation, suffix: row.suffix })
+      }
+      if (row.operation !== 'route_change' || (row.hostname !== undefined && !dns(row.hostname))) invalid()
+      return Object.freeze({ ...common, operation: row.operation, ...(row.hostname ? { hostname: row.hostname } : {}) })
+    }))
+  }
+  function originRow(v: unknown): HostOrigin {
+    if (!object(v) || !serviceName(v.origin) || (v.kind !== 'application' && v.kind !== 'local' && v.kind !== 'lan')
+        || (v.destination !== null && (!serviceName(v.destination) || !routeLabel(v.destination) || v.destination === 'absent'))) invalid()
+    return Object.freeze({ origin: v.origin, kind: v.kind, destination: v.destination })
+  }
+  function port(value: unknown): number {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 65535) invalid()
+    return value
+  }
+  function sourceRow(raw: unknown): HostDestinationSource {
+    if (!object(raw)) invalid()
+    const v = { ...raw }
+    if (v.kind === 'application' && typeof v.module === 'string' && /^[a-z0-9][a-z0-9.-]{1,159}$/.test(v.module)
+        && typeof v.package === 'number' && Number.isSafeInteger(v.package) && v.package > 0
+        && typeof v.path === 'string' && /^\/[a-zA-Z0-9_/-]{0,179}$/.test(v.path))
+      return Object.freeze({ kind: v.kind, module: v.module, package: v.package, path: v.path })
+    if (v.kind === 'local') return Object.freeze({ kind: v.kind, port: port(v.port) })
+    if (v.kind === 'lan' && typeof v.ip === 'string' && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(v.ip))
+      return Object.freeze({ kind: v.kind, ip: v.ip, port: port(v.port) })
+    return invalid()
+  }
+  function lifecycleEntry(raw: unknown): HostLifecycleEntry {
+    const row = originRow(raw)
+    if (!object(raw) || !row.destination ||
+        (raw.state !== 'available' && raw.state !== 'blocked' && raw.state !== 'retired')) invalid()
+    return Object.freeze({ ...row, destination: row.destination, state: raw.state })
+  }
+  function networkTarget(raw: unknown): HostNetworkTarget {
+    const target = sourceRow(raw)
+    if (target.kind === 'application') invalid()
+    return target
+  }
+  function policyEntry(raw: unknown): HostPolicyEntry {
+    if (!object(raw) || typeof raw.enabled !== 'boolean'
+        || (raw.destination !== null && (!serviceName(raw.destination) || !routeLabel(raw.destination) || raw.destination === 'absent'))) invalid()
+    return Object.freeze({ source: networkTarget(raw.source), enabled: raw.enabled, destination: raw.destination })
+  }
+  async function destinationRequest(step: 'list' | 'options' | 'preview' | 'approve', publisher: string, id: string, extra: ApplicationPayload = {}) {
+    requestId(id)
+    if (!serviceName(publisher)) throw new ApplicationHostError('invalid_request')
+    const policy = extra.operation === 'destination_policy'
+    const retire = extra.operation === 'destination_retire'
+    const define = !policy && !retire && (step === 'options' || !!extra.source)
+    const info = await allowed(retire ? 'host.destination_retire' : policy ? 'host.destination_policy'
+      : define ? 'host.destination_define' : 'host.destination_add', true)
+    if (define && !info.features.administration_actions?.includes('host.destination_add')) throw new ApplicationHostError('access_denied')
+    if (!info.features.administration_reads?.includes('host.provider')) throw new ApplicationHostError('access_denied')
+    const v = await context.request(`${root}/host/destinations/${step}`, {
+      artifact_sha256: context.ui.artifact_sha256, built_ui_sha256: context.ui.built_ui_sha256,
+      service: publisher, request_id: id, ...(define ? { operation: 'destination_define' } : {}), ...extra,
+    })
+    context.live()
+    if (!object(v) || v.request_id !== id) invalid()
+    return v
+  }
+  async function previewDestination(publisher: string, origin: string, destination: string, id: string, source?: HostDestinationSource) {
+    if (!serviceName(origin) || !serviceName(destination) || !routeLabel(destination) || destination === 'absent')
+      throw new ApplicationHostError('invalid_request')
+    const v = await destinationRequest('preview', publisher, id, { origin, destination, ...(source ? { source } : {}) })
+    const row = originRow(v)
+    if (row.origin !== origin || row.destination !== destination || !digest(v.plan_id) || (source && row.kind !== source.kind)
+        || typeof v.expires_at !== 'number' || !Number.isSafeInteger(v.expires_at) || v.expires_at * 1000 <= Date.now()) invalid()
+    const plan = Object.freeze({ publisher, origin, destination, kind: row.kind, request_id: id,
+      plan_id: v.plan_id, expires_at: v.expires_at, ...(source ? { source } : {}) })
+    destinations.add(plan)
+    return plan
+  }
+  function providerStatus(v: unknown, id: string): HostProvider {
+    if (!object(v) || v.request_id !== id || !serviceName(v.target) || !serviceName(v.profile)
+        || typeof v.ready !== 'boolean' || !digest(v.revision)) invalid()
+    return Object.freeze({ target: v.target, profile: v.profile, ready: v.ready, revision: v.revision })
+  }
+  function hostReceipt(result: unknown, id: string): HostReceipt {
+    if (object(result) && result.request_id === id && result.status === 'pending'
+        && typeof result.deadline === 'number' && Number.isSafeInteger(result.deadline) && result.deadline > 0) {
+      return { request_id: id, status: 'pending', deadline: result.deadline }
+    }
+    if (!object(result) || result.request_id !== id || (result.status !== 'applied'
+        && result.status !== 'restored' && result.status !== 'unconfirmed')) throw new ApplicationHostError('unconfirmed')
+    return { request_id: id, status: result.status }
+  }
   return Object.freeze({
+    host: Object.freeze({
+      async provider(service: string, id: string): Promise<HostProvider> {
+        const { result: v } = await serviceRequest('provider', service, 'provider', id)
+        return providerStatus(v, id)
+      },
+      async routes(id: string): Promise<readonly HostRoute[]> {
+        return catalog((await routeQuery(id, null)).routes, false)
+      },
+      async routeTemplates(id: string): Promise<readonly HostRouteTemplate[]> {
+        return catalog((await routeQuery(id, null, 'route-templates')).routes, true)
+      },
+      async routePublishers(id: string): Promise<readonly HostRoutePublisher[]> {
+        return catalog((await routeQuery(id, null, 'route-publishers')).routes, 'publish')
+      },
+      async destinationOrigins(publisher: string, id: string) {
+        const { origins } = await destinationRequest('list', publisher, id)
+        if (!Array.isArray(origins) || origins.length > 30) invalid()
+        const rows = origins.map(originRow)
+        if (new Set(rows.map(r => r.origin)).size !== rows.length) invalid()
+        return Object.freeze(rows)
+      },
+      async destinationLifecycle(publisher: string, id: string) {
+        const { entries } = await destinationRequest('options', publisher, id, { operation: 'destination_retire' })
+        if (!Array.isArray(entries) || entries.length > 30) invalid()
+        const rows = entries.map(lifecycleEntry)
+        if (new Set(rows.map(r => r.origin)).size !== rows.length ||
+            new Set(rows.map(r => r.destination)).size !== rows.length) invalid()
+        return Object.freeze({ entries: Object.freeze(rows) })
+      },
+      async previewDestinationRetirement(publisher: string, destination: string, id: string) {
+        if (!serviceName(destination) || !routeLabel(destination) || destination === 'absent') invalid()
+        const v = await destinationRequest('preview', publisher, id, { operation: 'destination_retire', destination })
+        const row = lifecycleEntry(v)
+        if (row.destination !== destination || row.state === 'retired' || !digest(v.plan_id) ||
+            typeof v.expires_at !== 'number' || !Number.isSafeInteger(v.expires_at) || v.expires_at * 1000 <= Date.now()) invalid()
+        const plan = Object.freeze({ ...row, publisher, request_id: id, plan_id: v.plan_id, expires_at: v.expires_at })
+        retirements.add(plan)
+        return plan
+      },
+      async approveDestinationRetirement(plan: HostRetirementPlan): Promise<'retired' | null> {
+        if (!retirements.delete(plan) || Date.now() >= plan.expires_at * 1000) throw new ApplicationHostError('invalid_request')
+        const { publisher, destination, origin, kind, request_id, plan_id } = plan
+        if (!window.confirm(`${i18n.t('managedServices.destination_retire')}\n${publisher}: ${destination} (${origin}, ${kind})`)) return null
+        const v = await destinationRequest('approve', publisher, request_id, {
+          operation: 'destination_retire', destination, plan_id, confirmed: true,
+        })
+        if (v.status !== 'retired' || v.state !== 'retired' || v.destination !== destination ||
+            v.origin !== origin || v.kind !== kind) throw new ApplicationHostError('unconfirmed')
+        return 'retired'
+      },
+      async destinationPolicy(publisher: string, id: string) {
+        const { entries } = await destinationRequest('options', publisher, id, { operation: 'destination_policy' })
+        if (!Array.isArray(entries) || entries.length > 32) invalid()
+        const rows = entries.map(policyEntry)
+        if (new Set(rows.map(r => JSON.stringify(r.source))).size !== rows.length) invalid()
+        return Object.freeze({ entries: Object.freeze(rows) })
+      },
+      async previewDestinationPolicy(publisher: string, target: HostNetworkTarget, enabled: boolean, id: string) {
+        const source = networkTarget(target)
+        if (typeof enabled !== 'boolean') invalid()
+        const v = await destinationRequest('preview', publisher, id, { operation: 'destination_policy', source, enabled })
+        const row = policyEntry(v)
+        if (JSON.stringify(row.source) !== JSON.stringify(source) || row.enabled !== enabled || !digest(v.plan_id)
+            || typeof v.expires_at !== 'number' || !Number.isSafeInteger(v.expires_at) || v.expires_at * 1000 <= Date.now()) invalid()
+        const plan = Object.freeze({ ...row, publisher, request_id: id, plan_id: v.plan_id, expires_at: v.expires_at })
+        policies.add(plan)
+        return plan
+      },
+      async approveDestinationPolicy(plan: HostPolicyPlan): Promise<'applied' | null> {
+        if (!policies.delete(plan) || Date.now() >= plan.expires_at * 1000) throw new ApplicationHostError('invalid_request')
+        const { publisher, source, enabled, destination, request_id, plan_id } = plan
+        const target = `${source.kind === 'local' ? '127.0.0.1' : source.ip}:${source.port}`
+        const title = i18n.t(enabled ? 'managedServices.destination_allow' : 'managedServices.destination_block')
+        if (!window.confirm(`${title}\n${publisher}: ${target}${destination ? ' → ' + destination : ''}`)) return null
+        const v = await destinationRequest('approve', publisher, request_id, {
+          operation: 'destination_policy', source, enabled, plan_id, confirmed: true,
+        })
+        if (v.status !== 'applied' || v.enabled !== enabled || v.destination !== destination
+            || JSON.stringify(networkTarget(v.source)) !== JSON.stringify(source)) throw new ApplicationHostError('unconfirmed')
+        return 'applied'
+      },
+      async destinationOptions(publisher: string, id: string) {
+        const { slot, applications, local_ports, lan_ports, lan_targets } = await destinationRequest('options', publisher, id)
+        if (lan_targets !== undefined && (!Array.isArray(lan_targets) || lan_targets.length > 32)) invalid()
+        if ((slot !== null && !serviceName(slot)) || !Array.isArray(applications) || applications.length > 128
+            || !Array.isArray(local_ports) || !Array.isArray(lan_ports) || local_ports.length > 32 || lan_ports.length > 32) invalid()
+        const targets = lan_targets === undefined ? {} : { lan_targets: Object.freeze(lan_targets.map(raw => {
+          const item = networkTarget(raw)
+          if (item.kind !== 'lan') invalid()
+          return item
+        })) }
+        return Object.freeze({ slot, ...targets, applications: Object.freeze(applications.map(raw => {
+          const item = sourceRow(raw)
+          if (item.kind !== 'application') invalid()
+          return item
+        })), local_ports: Object.freeze(local_ports.map(port)), lan_ports: Object.freeze(lan_ports.map(port)) })
+      },
+      async previewNewDestination(publisher: string, slot: string, source: HostDestinationSource, destination: string, id: string) {
+        return previewDestination(publisher, slot, destination, id, sourceRow(source))
+      },
+      async previewDestination(publisher: string, origin: string, destination: string, id: string) {
+        return previewDestination(publisher, origin, destination, id)
+      },
+      async approveDestination(plan: HostDestinationPlan): Promise<'added' | null> {
+        if (!destinations.delete(plan) || Date.now() >= plan.expires_at * 1000) throw new ApplicationHostError('invalid_request')
+        const { publisher, origin, destination, request_id, plan_id, kind, source } = plan
+        const target = !source ? origin : source.kind === 'application' ? `${source.module} #${source.package} ${source.path}`
+          : `http://${source.kind === 'local' ? '127.0.0.1' : source.ip}:${source.port}/`
+        if (!window.confirm(`${i18n.t('managedServices.destination_add')}\n${publisher}: ${destination} → ${target} (${kind})`)) return null
+        const v = await destinationRequest('approve', publisher, request_id, { origin, destination, plan_id, confirmed: true, ...(source ? { source } : {}) })
+        if (v.status !== 'added' || v.kind !== kind || v.origin !== origin || v.destination !== destination)
+          throw new ApplicationHostError('unconfirmed')
+        return 'added'
+      },
+      async routeStatus(service: string, id: string): Promise<HostRouteStatus> {
+        if (!serviceName(service)) throw new ApplicationHostError('invalid_request')
+        const v = await routeQuery(id, service)
+        if (typeof v.observer_ready !== 'boolean') invalid()
+        return Object.freeze({ ...providerStatus(v, id), observer_ready: v.observer_ready })
+      },
+      async security(service: string, id: string): Promise<HostSecurity> {
+        if (serviceName(service)) context.credentialSlot?.(service, null)
+        const { result: v, info } = await serviceRequest('security', service, 'security', id)
+        if (!object(v) || v.request_id !== id || v.public_tls !== 'unknown'
+            || (v.dns_name !== null && !localName(v.dns_name))
+            || (v.issuer_sha256 !== null && !digest(v.issuer_sha256))
+            || (v.certificate_sha256 !== null && !digest(v.certificate_sha256))
+            || (v.not_after === null) !== (v.certificate_sha256 === null)
+            || (v.not_after !== null && (typeof v.not_after !== 'number' || !Number.isSafeInteger(v.not_after)
+              || v.not_after <= 0 || !v.issuer_sha256 || !v.dns_name))
+            || typeof v.token_active !== 'boolean' || typeof v.token_pending !== 'boolean') invalid()
+        if (info.features.administration_actions?.includes('host.token_activate') && typeof v.web_staging === 'boolean') {
+          context.credentialSlot?.(service, !v.web_staging ? 'disabled' : v.token_pending ? 'pending' : 'ready')
+        }
+        return Object.freeze({ dns_name: v.dns_name, public_tls: 'unknown', issuer_sha256: v.issuer_sha256,
+          certificate_sha256: v.certificate_sha256, not_after: v.not_after,
+          token_active: v.token_active, token_pending: v.token_pending })
+      },
+      async preview(service: string, operation: HostOperation, id: string, profile?: string, template?: string, hostname?: string): Promise<HostPlan> {
+        if (profiled(operation) ? !serviceName(profile) : profile !== undefined) throw new ApplicationHostError('invalid_request')
+        if (operation === 'route_publish' ? !dns(hostname) : hostname !== undefined) throw new ApplicationHostError('invalid_request')
+        if (operation === 'route_create' || operation === 'route_publish' ? !serviceName(template) || !serviceName(service) || !routeLabel(service)
+          : template !== undefined) throw new ApplicationHostError('invalid_request')
+        const { result: v } = await serviceRequest('preview', service, operation, id, {
+          profile: profile ?? null, ...(template ? { template } : {}), ...(hostname ? { hostname } : {}) })
+        if (!object(v) || v.service !== service || v.operation !== operation || v.request_id !== id
+            || !digest(v.plan_id) || !digest(v.config_sha256) || !digest(v.revision)
+            || typeof v.version !== 'string' || !/^[0-9][a-zA-Z0-9.+:~-]{0,63}$/.test(v.version)
+            || (v.state !== 'active' && v.state !== 'inactive')
+            || typeof v.expires_at !== 'number' || !Number.isSafeInteger(v.expires_at)
+            || !serviceName(v.profile) || (profile !== undefined && profile !== v.profile)
+            || (v.previous !== null && !serviceName(v.previous))) invalid()
+        const security = secure.includes(operation)
+        if (security && !(localName(v.dns_name) || (v.dns_name === null && operation.startsWith('token_')))) invalid()
+        const guarded = v.target !== undefined || external.includes(operation)
+        if (guarded && (!profiled(operation) || !serviceName(v.target) || !digest(v.source_revision))) invalid()
+        if (template || v.hostname !== undefined || v.template !== undefined) {
+          if (!['route_change', 'route_create', 'route_publish'].includes(operation) || !dns(v.hostname)
+              || (operation === 'route_create' && !routeHost(service, v.hostname))
+              || (operation === 'route_publish' && v.hostname !== hostname)
+              || !serviceName(v.template) || (template && template !== v.template)) invalid()
+        }
+        const plan: HostPlan = Object.freeze({
+          ...(typeof v.hostname === 'string' && typeof v.template === 'string' ? { hostname: v.hostname, template: v.template } : {}),
+          ...(guarded && serviceName(v.target) && digest(v.source_revision)
+            ? { target: v.target, source_revision: v.source_revision } : {}),
+          ...(security ? { dns_name: localName(v.dns_name) ? v.dns_name : null } : {}), service, operation, request_id: id, state: v.state, version: v.version,
+          previous: v.previous, profile: v.profile, revision: v.revision, config_sha256: v.config_sha256,
+          plan_id: v.plan_id, expires_at: v.expires_at })
+        issued.add(plan)
+        return plan
+      },
+      async apply(plan: HostPlan) {
+        context.live()
+        if (!issued.delete(plan) || Date.now() >= plan.expires_at * 1000) throw new ApplicationHostError('invalid_request')
+        const { operation, service, version, previous, profile, request_id: id } = plan
+        const title = i18n.t('managedServices.confirm')
+        const action = i18n.t('managedServices.' + operation)
+        const detail = secure.includes(operation)
+          ? [plan.dns_name, operation === 'tls_renew' && plan.state === 'active' && i18n.t('managedServices.restart')]
+              .filter(Boolean).join('\n')
+          : `${previous ?? '—'} → ${profile}\nSHA-256: ${plan.config_sha256}`
+        const subject = plan.hostname ? `${plan.hostname} [${plan.template} / ${service}]` : service
+        if (!window.confirm(`${title}\n${action}: ${subject} (${version})\n${plan.target ? `${plan.target}: ${i18n.t('managedServices.temporary')}\n` : ''}${detail}`)) return null
+        const reply = await serviceRequest('apply', service, operation, id, {
+          profile: profiled(operation) ? profile : null, plan_id: plan.plan_id, confirmed: true,
+          ...(operation === 'route_create' && plan.template ? { template: plan.template } : {}),
+          ...(operation === 'route_publish' ? { template: plan.template!, hostname: plan.hostname! } : {}),
+        })
+        const result = hostReceipt(reply.result, id)
+        if (plan.target && result.status === 'pending') pending.add(plan)
+        return result
+      },
+      async confirm(plan: HostPlan) {
+        context.live()
+        if (!pending.has(plan)) throw new ApplicationHostError('invalid_request')
+        if (!window.confirm(`${i18n.t('managedServices.keep')}\n${plan.hostname ?? plan.service}: ${plan.target} → ${plan.profile}`)) return null
+        pending.delete(plan)
+        const reply = await serviceRequest('confirm', plan.service, plan.operation, plan.request_id, {
+          profile: plan.profile, plan_id: plan.plan_id, confirmed: true,
+          ...(plan.operation === 'route_create' && plan.template ? { template: plan.template } : {}),
+          ...(plan.operation === 'route_publish' ? { template: plan.template!, hostname: plan.hostname! } : {}),
+        })
+        return hostReceipt(reply.result, plan.request_id)
+      },
+      async receipt(service: string, operation: HostOperation, id: string) {
+        return hostReceipt((await serviceRequest('receipt', service, operation, id)).result, id)
+      },
+      async inventory(...args: never[]) {
+        if (args.length) throw new ApplicationHostError('invalid_request')
+        await allowed('host.inventory')
+        const value = await context.request(`${root}/host/inventory`, {
+          artifact_sha256: context.ui.artifact_sha256, built_ui_sha256: context.ui.built_ui_sha256 })
+          .catch(error => {
+            // This POST carries a strict read binding only; there is no mutation to reconcile.
+            if (error instanceof ApplicationHostError && error.code === 'unconfirmed') invalid()
+            throw error
+          })
+        context.live()
+        return inventory(value)
+      },
+    }),
     resources: Object.freeze({
       async inspect(scopes: readonly string[]) {
         if (!Array.isArray(scopes) || !scopes.length || scopes.length > 16

@@ -222,10 +222,19 @@ def test_shell_syntax():
     'backend/applications/__init__.py',
     *('backend/applications/management/' + name + '.py' for name in
       ('__init__', 'configuration', 'requirements', 'staging', 'provenance',
-       'api', 'access_api', 'connector_api', 'ui_admin_api', 'lifecycle', 'consent',
+       'api', 'access_api', 'connector_api', 'ui_admin_api', 'host_inventory', 'lifecycle', 'consent',
        'lifecycle_consent', 'connector_settings')),
+    'config_templates/host_inventory.json',
     'components/system_runtime/__init__.py',
-    *('components/system_runtime/' + name + '.py' for name in ('activate', 'services', 'install_profile')),
+    *('components/system_runtime/' + name + '.py' for name in (
+        'activate', 'services', 'install_profile', 'managed_access', 'managed_security', 'managed_services',
+        'route_publisher', 'domain_setup', 'destinations', 'destination_pool', 'destination_listener',
+        'destination_policy', 'publisher_setup', 'publisher_edge', 'publisher_peer')),
+    'deployment/prepare_publisher.py',
+    'deployment/systemd/3mm-managed-device-routes.service',
+    'deployment/systemd/3mm-route-edge.service',
+    'deployment/systemd/3mm-route-listener.service',
+    'deployment/systemd/3mm-route-observer.service',
     'deployment/component_transition.py',
     'packages/__init__.py', 'packages/platform_wire/__init__.py',
     'packages/platform_wire/event_delivery.py', 'packages/platform_wire/task_time.py',
@@ -374,7 +383,24 @@ def test_profile_selects_only_its_units(profile):
     assert ('3mm-application-extension@.service' in units) == (profile == 'full')
     assert ('3mm-public-web.socket' in units) == (profile == 'full')
     assert ('3mm-public-web.service' in units) == (profile == 'full')
+    for publisher in ('3mm-managed-device-routes', '3mm-route-listener', '3mm-route-edge', '3mm-route-observer'):
+        assert (publisher + '.service' in units) == (profile == 'full')
     assert ('3mm-node-recovery.service' in units) == (profile == 'node')
+
+
+def test_publisher_unit_conflict_before_install(tmp_path):
+    preflight = section('# Do not adopt an operator unit', 'if [[ $install_profile == node && -z $previous_release ]]')
+    source = """install_profile=full
+previous_release=""
+publisher_units=(3mm-route-edge.service)
+systemctl() { return 1; }
+""" + preflight.replace('/etc/systemd/system', shlex.quote(tmp_path.as_posix()))
+    assert run(source).returncode == 0
+    existing = tmp_path / '3mm-route-edge.service'
+    existing.write_text('operator')
+    result = run(source)
+    assert result.returncode == 1 and 'unmanaged publisher unit' in result.stderr
+    assert existing.read_text() == 'operator'
 
 
 @pytest.mark.parametrize(('profile', 'architecture'), [('full', 'aarch64'), ('full', 'armv6l'), ('node', 'armv6l')])

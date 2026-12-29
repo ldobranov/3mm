@@ -74,7 +74,7 @@ LOCALIZATION_FILES = tuple("backend/localization/" + name + ".py"
 APPLICATION_MANAGEMENT_FILES = ("backend/applications/__init__.py",) + tuple(
     "backend/applications/management/" + name + ".py" for name in
     ("__init__", "configuration", "requirements", "staging", "provenance",
-     "api", "access_api", "connector_api", "ui_admin_api", "lifecycle", "consent",
+     "api", "access_api", "connector_api", "ui_admin_api", "host_inventory", "lifecycle", "consent",
      "lifecycle_consent", "connector_settings"))
 ARTIFACT_FILES = tuple("backend/artifacts/" + name + ".py" for name in
     ("__init__", "api", "packages", "inspection", "code_scope", "compiled_ui", "provenance"))
@@ -134,11 +134,20 @@ DIAGNOSTIC_FILES = tuple("backend/system/diagnostics/" + name + ".py"
                          for name in ("__init__", "api", "cases", "catalog", "failures", "operations", "work_refs", "workspace", "bundle", "alerts"))
 PRODUCT_FILES = (
     "config_templates/product.json",
+    "config_templates/host_inventory.json",
     "components/setup/product.py",
 )
 RUNTIME_ACTIVATION_FILES = tuple(
     "components/system_runtime/" + name + ".py"
-    for name in ("activate", "services", "install_profile")
+    for name in ("activate", "services", "install_profile", "managed_access", "managed_security", "managed_services",
+                 "route_publisher", "domain_setup", "destinations", "destination_pool", "destination_listener",
+                 "destination_policy", "publisher_setup", "publisher_edge", "publisher_peer")
+) + (
+    "deployment/prepare_publisher.py",
+    "deployment/systemd/3mm-managed-device-routes.service",
+    "deployment/systemd/3mm-route-edge.service",
+    "deployment/systemd/3mm-route-listener.service",
+    "deployment/systemd/3mm-route-observer.service",
 )
 PLATFORM_WIRE_FILES = (
     "packages/__init__.py",
@@ -152,6 +161,7 @@ SYSTEM_UPDATE_FILES = tuple("backend/system/updates/" + name + ".py" for name in
 BACKUP_FILES = tuple("backend/system/backups/" + name + ".py"
                      for name in ("__init__", "api", "application_packages", "readiness", "service"))
 REQUIRED_SOURCE_FILES = {
+    "config_templates/host_inventory.json": Path("config_templates/host_inventory.json").read_bytes(),
     "config_templates/product.json": Path("config_templates/product.json").read_bytes(),
     "VERSION": b"1.2.0\n",
     "install.sh": b"#!/usr/bin/env bash\n",
@@ -521,6 +531,8 @@ from backend.devices.updates import api as node_api, delivery_api, catalog, appr
 from backend.localization import api as localization_api, packages as localization_packages
 from backend.applications.management import configuration, requirements, staging as application_staging, provenance
 from backend.applications.management import api as management_api, access_api, connector_api, ui_admin_api
+from backend.applications.management import host_inventory
+assert host_inventory._profile()
 from backend.applications.management import lifecycle, consent, lifecycle_consent, connector_settings
 from backend.artifacts import api as artifact_api, packages as artifact_packages, inspection as artifact_inspection
 from backend.artifacts import code_scope, compiled_ui as artifact_ui, provenance as artifact_provenance

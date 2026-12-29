@@ -1215,6 +1215,756 @@ It does not prevent such code from accessing browser globals directly. WP5's
 untrusted browser/OS isolation and the broader WP4 owner/layout acceptance remain
 separate gates. Current evidence and queue: [WP4 closeout](EXTENSION_PLATFORM_V2_WP4_CLOSEOUT.md).
 
+## CAP23.1: local host inventory
+
+The [administrator UI read](EXTENSION_UI_V1.md#cap231)
+`host.inventory` is Core-local, not a remote Agent request or service grant.
+The host posts only the exact artifact and UI digests to
+`.../{module_id}/ui-host/{entrypoint_id}/host/inventory`. Current reviewed
+administrator access is checked on both sides of the probe, including the
+installation identity. No credentials, address, process, arbitrary unit, file
+or command can be requested. No automatic replay, database writes or cache.
+The server returns 503 for concurrent probes or an invalid profile. Individual
+missing data sources degrade to unknowns, nulls or incomplete tables.
+
+The full Linux release owns `config_templates/host_inventory.json`: at most
+16 service IDs mapped to Debian package names or null (4 KiB total).
+Only fixed systemd properties and installed package versions are requested
+under the Core account (1.5 s per batch). Four local network namespace tables
+are bounded at 1 MiB each and projected to at most 256 distinct listener rows.
+One observation at a time per Core process. No ownership, control, configuration
+contents, reachability, certificate or cloud account state is inferred.
+
+## Managed services
+
+CAP23.2/23.3, isolated-local-v1. [UI host v1](EXTENSION_UI_V1.md#cap232-и-cap233)
+uses typed preview/apply/receipt calls. The Core administrator route, exact
+source and UI build, installation generation, user and login bind each plan.
+The host displays a confirmation; like all reviewed same-origin native UI,
+this is not isolation from hostile code. The server requires the matching
+plan ID and explicit confirmation. No application or worker has socket access.
+The local update helper authenticates the Core UID, checks current administrator,
+session and installation state, and serializes with release mutations. Unit
+invocation, profile, version and provider revision are checked again at apply.
+
+**Disabled without local provisioning.** An operator independent of the app
+must provision the following trusted inputs. Use only a standalone local
+service which cannot cut off the management path. Do not register an existing
+system service, privileged unit, external site or tunnel. No providers ship
+enabled. This is portable binary installation, not apt, package scripts,
+boot enablement, updating or taking ownership of an installed daemon.
+
+- Root-owned `/etc/3mm/managed-services/<id>/` contains `provider.json`,
+  `program` (up to 64 MiB), `check` (up to 4 MiB), and complete non-secret
+  `<profile>.conf` files (up to 64 KiB each). IDs match `[a-z][a-z0-9-]{0,47}`.
+  Pin every file by SHA-256 from independently verified material. A digest
+  supplied by an application is not a trusted source. The checker must be
+  executable by UID/GID 65534, read the complete candidate on stdin and
+  exit 0 only for a valid profile within 3 s. No application arguments.
+- Root must prepare `/var/lib/3mm-managed-services` before helper startup
+  and a dedicated systemd unit `/etc/systemd/system/3mm-managed-<id>.service`
+  with a fixed unprivileged user, no drop-ins, no pending daemon reload and
+  no automatic start before installation. It must use only the installed
+  `<id>/program` and `<id>/current.conf` under that state directory.
+  Active configuration changes require a synchronous and reliable ExecReload.
+  Include systemd hardening appropriate to the provider. The operator owns
+  verification of these semantics. Symlinks and group/world-writable inputs
+  are refused. Never store secrets in the program's public configuration.
+- Descriptor example (replace each placeholder with a distinct real digest):
+
+```json
+{
+  "scope": "isolated-local-v1", "version": "1.0.0",
+  "binary": "<program-sha256>", "check": "<checker-sha256>", "unit": "<unit-sha256>",
+  "default": "blue", "profiles": {"blue": "<blue-sha256>", "green": "<green-sha256>"},
+  "allow": {"org.example.console": ["install", "start", "stop", "restart", "configure"]}
+}
+```
+
+Each profile is pre-approved; the UI receives identifiers and digest, not
+file contents. Up to 32 profiles. Install publishes a staged directory without
+starting it. A configuration change saves the preimage, replaces the file
+atomically, then reloads only if active. A failed reload attempts local
+restoration. No end-to-end network or application health guarantee.
+
+The root-only `.journal` retains one current plan per service (120 seconds)
+and one receipt per admitted request. Read a receipt with the same actor,
+session, UI, service, operation and request ID; no command is reissued.
+Never reuse an ID. An interrupted or uncertain mutation fences that service:
+inspect current state, receipt and any previous.conf locally before operator
+recovery. There is no automatic fence reset, history pruning, cross-host
+command, delayed confirmation watchdog or network rescue in this profile.
+Receipts and provider inputs stay outside application data and Core DB backups.
+
+## CAP23.4: local device TLS and sealed service tokens
+
+**Optional additional LAN panel.** An operator may separately provision a
+dedicated, non-root unit and descriptor with scope `additional-lan-tls-v1`.
+This is not permission to reconfigure a running proxy or replace existing
+access. Pin one TLS-only profile, one device name and a loopback probe port.
+The only allowed operations are `security`, `install`, `tls_issue`, `tls_renew`,
+`start`, `restart`, `stop`. No guard, alternate profile, token or external
+operation is accepted. Existing access changes still use the guarded path.
+
+The operator must review the pinned unit and configuration: dedicated process,
+private PID and storage, bind only the intended LAN address and loopback probe,
+restrict source network, SNI, Host and Origin, keep same-origin HTTP and
+WebSocket routes to the fixed local panel and API, never redirect the original
+HTTP entry point. The helper does not infer network isolation from a port or
+parse arbitrary proxy syntax. Recheck the binding and subnet after a move.
+Before each mutation, including stop, the helper checks the independent
+local panel (`HEAD http://127.0.0.1:8080/.well-known/3mm-admin-ready`, 204).
+Issue while stopped. Start and restart pin the current unexpired certificate
+to the reviewed plan and verify the peer and new service invocation. Verify
+the actual LAN address separately; loopback verification alone cannot prove
+client trust or LAN reachability. No automatic startup, CA import or DNS change.
+
+Optional part of [managed services](#managed-services). No public CA, public
+DNS validation, tunnel, cloud API, trust-store changes or background renewal.
+The only validation method here is an independent operator pin for a local
+name. Do not register a remote administration path or an existing web server.
+Add this **optional** member to the trusted provider descriptor before use:
+
+```json
+"security": {"dns_name":"unit.local","port":8443,"token":true}
+```
+
+The port (1024–65535) is for IPv4 loopback verification only. Use one lowercase
+ASCII label (1–40 letters/digits/hyphens, no leading/trailing hyphen or IDN)
+under .local, .localhost, .test or .home.arpa. No caller-supplied names, paths,
+arbitrary SANs or endpoints. For token-only use set name and port to null;
+for TLS-only use set token to false. Grant only the needed identifiers in
+`allow` for the reviewed module: `security` (metadata), `tls_issue`,
+`tls_renew`, `token_activate`, `token_revoke`. Live renewal also requires
+`restart`. [UI declarations and usage](EXTENSION_UI_V1.md#cap234) are separate.
+Changing provider, invocation, current pair or staged ciphertext invalidates
+the reviewed plan. All mutations require the normal plan, confirmation and receipt.
+
+- Install the provider first. Issue while stopped. Under the installed service's
+  root-only `.security/` directory, the helper keeps a dedicated 5-year local
+  CA constrained to that name and a 90-day leaf. Each renewal rotates the
+  leaf key. Use a fixed unit with e.g.
+  `LoadCredential=tls.pem:/var/lib/3mm-managed-services/sample/.security/current.pem`
+  and a trusted daemon that reads the combined certificate and key from its
+  systemd credential directory. Only that daemon needs the leaf credential;
+  never grant it the issuer, token files or helper directory. Never expose a
+  bundle via static HTTP, a support archive or the UI.
+- From the trusted installation root, an operator can use the installed Python
+  environment as root: `python -m components.system_runtime.managed_security public-ca sample`.
+  Only the CA **certificate** is printed. Compare its SHA-256 DER fingerprint
+  over an independent channel before trusting it on a client. Plan issuer
+  replacement locally before it has less than one leaf lifetime left.
+- Each candidate passes chain, exact SAN, validity, key and in-memory TLS
+  checks before atomic replacement. Stopped service = no live reachability
+  claim. For live renewal the old peer must verify first; an expired or broken
+  peer requires local maintenance while stopped. Restart, probe using the
+  pinned name and only this CA, and compare the exact leaf. On failure restore
+  the previous bundle, restart and verify again. A timeout or failed recovery
+  stays fenced (`unconfirmed`). After interruption check `current.pem`,
+  `previous.pem` if present, the live fingerprint and journal locally.
+- A local operator uses `python -m components.system_runtime.managed_security stage-token sample`
+  as root at a private terminal. Hidden prompt only, 1–4096 printable non-space
+  ASCII bytes. No secrets in arguments, environment, manifest, extension UI, plans or
+  receipts. Sealed records are bound to service and slot. The helper-only
+  sealing key lives on the same host (0600, directory 0700): this protects
+  other users, not root compromise or a copy of the whole filesystem.
+  Activation replaces the local active slot; revocation discards both local
+  slots, **not** the credential at the external provider. No generic token
+  export is provided. Guarded consumers require separate authorization.
+
+### Optional administrator web staging
+
+The trusted operator can add `web_stage` **only** to the intended module's
+`allow` list in the pinned service provider, alongside `security` and
+`token_activate`, with `security.token: true`. Leave it absent for simulations
+and services that require local custody. It is not a new extension SDK action.
+The installed administrator route still needs its reviewed `host.security`
+read and `host.token_activate` action. Neither discovery nor an existing
+activation grant enables web entry by itself.
+
+On a successful security read the Core shell displays an action or explains
+why web staging is off. Open the protected administrator origin first: HTTPS
+with same-origin API, or browser loopback with both web and API ports forwarded
+over authenticated SSH. Never expose the API just to accept a credential.
+Loopback alone does not establish an SSH connection. A fresh Core page
+resolves the administrator route from the compiled catalog, without mounting
+the application. Compiled UI remains trusted same-origin code, not a sandbox.
+
+Core-only POSTs under the entrypoint's `host/credential/{prepare,stage}`
+use the reviewed build, session, service and one request ID. The helper
+supplies a five-minute RSA-OAEP/SHA-256 challenge bound to the identity,
+service revision and public key. The browser wraps 1–318 printable non-space
+ASCII bytes; use the local prompt for longer values. No raw token field,
+automatic replay or replacement of a pending token. Saving consumes open
+forms and writes only the sealed pending slot. On an uncertain result,
+refresh status before retrying. Activation and any guarded connection still
+require separate preview, approval and applicable recovery checks. A saved
+token is not evidence that a provider or the external route is working.
+
+## CAP23.5 and CAP23.6: guarded provider operations
+
+This extends [managed services](#managed-services), not the application service
+SDK. No provider, external account, recovery channel or Internet permission
+is installed by enabling an application. See [UI usage](EXTENSION_UI_V1.md#cap235-и-cap236).
+The concrete connector, its scoped credential, independent witness and recovery
+path must be provisioned and reviewed **outside** the application. Do not enrol
+an existing site or the only management path. No application may own either
+peer, write a profile, install a peer via this interface or supply its UID.
+
+A provider descriptor may add this opt-in member (numeric UIDs are examples):
+
+```json
+"guard": {"operation":"dns_change","target":"sample-record","adapter_uid":31001,"observer_uid":31002}
+```
+
+- One service per independently reversible target and operation. An operator
+  pins the exact account/zone/record, hostname/route/destination or policy,
+  the provider version and the complete named, non-secret desired states via
+  the reviewed profiles. Include an explicit absent/disconnected profile for
+  reversible creation. Local and external identifiers must refer to the same
+  approved resource. The operator validates this mapping, not the browser.
+- Grant `provider` separately in `allow` for current observations. For changes
+  allow only the relevant single verb: `tunnel_connect`, `tunnel_create`,
+  `dns_change`, `route_change` or `access_change`. Each requires its own
+  bounded [token](#cap234-local-device-tls-and-sealed-service-tokens) and
+  separately pre-authorized compensation by the provider. No global key.
+  Alternatively use `configure` with `adapter_uid: null` for a local reload.
+  A guarded service forbids ordinary lifecycle shortcuts, including direct
+  restart. Provision and start the isolated unit independently after install.
+  A guarded target must be active. Ordinary isolated-only profiles must never
+  control an access path.
+- Root provisions /run/3mm-managed-services (not writable by peers) and
+  `<service>.adapter`, `<service>.observer` Unix SOCK_SEQPACKET sockets.
+  Use dedicated distinct non-root UIDs, root-only connect permissions and
+  verify the helper's root peer credentials on the server. Core checks
+  SO_PEERCRED before sending anything. No socket activation on behalf of
+  another UID. One JSON request and reply per connection, 2 s socket timeout,
+  2048-byte maximum reply, no extra reply fields. Do not log request data.
+- Every request has `service,target,version,operation,request_id,nonce,method`.
+  Each reply echoes exactly `request_id,nonce` plus the fields below. All
+  digests and revisions are 64 lowercase hex characters. Digest is the
+  SHA-256 of the corresponding approved profile bytes. Revision covers the
+  observed provider resource including concurrent edits, not just its name.
+  Refuse unknown profiles, targets, versions, methods and stale revisions.
+- Adapter receives one sealed anonymous FD via SCM_RIGHTS with the active
+  service token, never a secret field. Read and close it immediately. Support
+  `inspect` (fresh read, no write); `apply` with `expected` revision and
+  `desired` digest; `restore` with those fields plus the `original` revision.
+  Return `digest,revision,ready,outcome` (boolean readiness, outcome one of
+  `original|changed|restored|unknown` **for this request ID**). Persist the
+  preimage before mutation. Use conditional, idempotent writes and read back.
+  Never report original if work could still complete later. Restore only the
+  exact revision produced by this request, not another actor's edits.
+  Report unknown if ownership or finality cannot be proved. The helper does
+  not retry an uncertain write. Timeout is not evidence that nothing happened.
+- The independent observer receives `probe` with `digest,revision`, never
+  the token. Reply with the actual `digest,revision` and strict booleans
+  `independent,management,allowed,denied,tls`. Use a fresh second channel
+  independent of the affected tunnel. Test management reachability, positive
+  and negative route cases and the TLS peer; never echo expected values as
+  evidence. The helper authenticates the observer, not its physical topology.
+  A process being active is not proof of any of these results.
+
+**One-time bootstrap of an isolated connector.** Only for `tunnel_connect`,
+root may set `guard.isolated_first_connect` to the exact 64-hex revision of
+a fresh adapter ledger. Provision only after verifying a dedicated, pinned
+account and tunnel with no replicas, routes, DNS, access or management
+dependencies. The adapter must reject credentials for other targets and
+change its revision on every switch. Root attests to that isolation; Core
+cannot infer provider-side routes from process state. Do not change the
+remote configuration during enrollment. Use exactly two profiles (default
+disconnected and dedicated connected), no local DNS name or TLS port.
+Keep the distinct observer UID reserved. This is not a request option.
+
+Only the ready, original default state matching that pin and local profile
+can transition once without the observer. The helper durably consumes the
+exception before dispatch, even if recovery follows. It may re-read that
+same new revision for up to five seconds during startup; readiness is not
+proof of a working public route. The watchdog and explicit confirmation
+still apply. No fallback on probe failure. Subsequent changes, including
+disconnect or reconnect, and all other operations require their usual proof.
+
+Normally the independent update helper checks the old path before applying. It
+persists one global guard, a request receipt, previous profile and deadline
+before changing state. A separate watchdog checks the pending change every
+three seconds when the mutation lock is available. Confirmation rechecks
+session, generation, policy and current revision and requires fresh positive
+evidence. Lost access, expiry (90 s, wall and boot clocks) or helper restart
+causes local restoration and reload or conditional external compensation,
+with fresh verification. The local service is not restarted. Keep the helper
+and peers running; do not upgrade or remove a provider during this window.
+A failed or ambiguous recovery stays fenced for local investigation. Check
+the actual resource, peer journal and helper receipt before operator recovery.
+This contract does not by itself configure a tunnel, DNS, access policy or
+independent VPN.
+
+## CAP24: unified administrative HTTP entry
+
+The optional LAN profile can forward **one** root (`/`) to Core. Use
+`python -m components.admin_web.unified /run/PRIVATE/core.sock` to render
+the nginx HTTP fragment at provisioning time. Substitute a real unit-owned
+0700 runtime directory. Embed the fragment in the reviewed, pinned config,
+not a mutable include. A dedicated listener can share the same nginx process.
+Its only upstream is `proxy_pass http://unix:/run/PRIVATE/core.sock;` (no
+URI rewrite). The outer listener must restrict LAN, SNI, Host and Origin,
+replace forwarding headers, support WebSocket upgrades and stream responses.
+Do **not** point a public or limited-access listener at the admin root.
+
+The private entry returns same-origin runtime configuration. Browser document
+navigation (or HTML Accept without Fetch Metadata) goes to Admin Web; static
+artifacts, uploads and the root remain available. Fetches, other methods,
+WebSockets and the reserved API namespace go to Core by default. This allows
+both page navigation and a JSON read on the same path. No application route
+list, automatic grants, or retries of failed API calls as HTML. Existing
+direct web and API ports are unchanged. Test with both document and JSON
+requests; an HTTP 200 without the correct content type is insufficient.
+
+## CAP25: approved route discovery
+
+The administrator UI host exposes two reads under existing `host.provider`.
+Both POST to `.../{module_id}/ui-host/{entrypoint_id}/host/routes` with the
+reviewed artifact and built UI digests, a fresh 32-hex request ID and optional
+service ID. The caller cannot supply an app identity in the body, endpoints,
+configuration, profiles or commands. Core rechecks the caller after I/O.
+
+- `administration.host.routes(requestId)` returns a sorted snapshot of approved
+  `route_change` descriptors for this module, **not** discovered listeners.
+  Each contains `service`, `target`, `operation`, nullable `label_key` and
+  `description_key`, and 2–32 `profiles` with `id` and nullable `label_key`.
+  The local allow list must include both `provider` and `route_change` for the
+  module. Untrusted descriptors and profiles with mismatched pins are omitted.
+  No catalog means an empty list. More than 512 directory entries or 64 eligible
+  services fails the request rather than returning a truncated list. This read
+  does not invoke peers, use the vault, run a checker or reserve a plan.
+- `administration.host.routeStatus(service, requestId)` checks that same scope
+  and reads the selected adapter's `target`, current `profile`, `revision` and
+  `ready`. Only a successful independent probe of this exact digest and revision
+  yields `observer_ready: true`. Missing proof yields false. Missing adapter or
+  invalid response means unavailable, never a default profile.
+
+Optional member of an operator-owned guarded route's `provider.json`:
+
+```json
+"display": {"label_key":"routes.title","description_key":"routes.help","profiles":{"blue":"routes.blue"}}
+```
+
+Only existing profile IDs and translation keys matching
+`[a-z][a-zA-Z0-9_.-]{0,95}` are allowed. Render identifiers when translations
+are absent. Display metadata is part of the reviewed descriptor; never edit it
+during an outstanding change. No mapping is required for a new service.
+
+Discovery grants no action. Use the existing [guarded flow](#cap235-and-cap236-guarded-provider-operations)
+with separate `host.route_change` authority. Compare the selected target, profile
+and observed source revision with the fresh preview. Discard changed selections;
+never apply a reconstructed plan or auto-confirm.
+
+## CAP26: guarded route creation
+
+Opt-in extension of CAP25. An existing site, listener, tunnel or route grant
+is **not** a creation template. A trusted operator provisions a separate
+multi-route adapter and independent observer using the CAP23.5 socket, unit,
+credential and pin rules. This contract does not install an edge provider or
+edit DNS, TLS, tunnels, access policies or server configuration directly.
+
+Template-specific fields in an isolated provider descriptor (illustrative):
+
+```json
+"route_suffix": "apps.example.test",
+"guard": {"operation":"route_change","target":"isolated-edge","adapter_uid":31001,"observer_uid":31002},
+"default": "absent",
+"allow": {"org.example.console":["provider","route_create","route_change"]}
+```
+
+The suffix is a delegated lower-case ASCII DNS zone (at most 190 characters,
+no wildcard, IDN, URL, IP or port). Reserve **only** a zone where this adapter
+may publish; explicitly reject existing and reserved hosts at the edge.
+The installed default profile must represent absence, never an existing entry.
+Pin it plus 1–31 named destinations as complete reviewed profiles; the
+default cannot be selected. A single template may create multiple routes.
+The service ID is also the new leftmost label, globally unique on the host:
+1–48 lowercase ASCII letters, digits or hyphens, leading letter, no trailing
+hyphen or xn-- prefix. Core derives the hostname. No caller-supplied upstream.
+
+**Peer contract:** for these templates only, every CAP23 packet to either
+peer carries an additional `route` object. Example:
+`{"service":"north","template":"pool","hostname":"north.apps.example.test","intent":"route_create"}`.
+The outer service is the physical template, target is the pinned guard target
+and operation remains route_change. Other intents are provider (read) and
+route_change (change an existing instance). Require and echo the entire
+route object on each reply, in addition to the nonce and request ID. Never
+fall back to a singleton route. Reject unmatched names, scope and targets.
+The adapter owns per-host revisions and durable request history. Inspect
+must prove absence by the default digest and readiness before creation;
+the observer independently checks this preimage, management and TLS. Reject
+conflicts atomically at apply using the expected revision. A restore undoes
+only that request at that hostname and revision. Verify the resulting
+absence independently. Provide no DNS or provider-wide credential to the UI.
+
+**UI:** `host.provider` allows `host.routeTemplates(id)` via POST
+`.../host/route-templates`. Returns a list like CAP25 with `operation:
+route_create`, `suffix`, and only selectable profiles. Requires local allow
+for provider, route_change and route_create. No matching templates means [].
+Separate reviewed administrator action `host.route_create` is mandatory for
+preview/apply/confirm/receipt, and requires the provider read declaration.
+See [example](EXTENSION_UI_V1.md#cap26). Never infer it from host.route_change.
+CAP25 instances gain `hostname` and may have one profile (status only).
+Later switches require host.route_change and cannot select absence.
+
+The existing plan digest binds template, hostname, pinned profile, provider
+and preimage revision. On successful application, the entry is provisional:
+90 s to recheck through an independent channel and explicitly confirm.
+The global guard serializes changes. The watchdog compensates on failed proof,
+timeout or helper restart. Only an applied creation receipt publishes an entry
+via the helper-owned journal index; preserve both the index and referenced
+receipts. Uncertain compensation stays fenced. Never replay a lost response.
+
+## CAP27: delegated domain publishing
+
+CAP26's transaction and CAP25's later destination switch also support a
+hostname independent of the internal route name. No changes to fixed-suffix
+creation or existing approvals. The new administrator action is
+`host.route_publish`, with `host.provider` read. POST `.../host/route-publishers`
+with a fresh request ID returns `routes`: template rows with operation
+`route_publish` and `domains` instead of `suffix`. No URLs or secret values.
+Only explicitly delegated publishers appear. See [SDK](EXTENSION_UI_V1.md#cap27).
+
+Use an isolated CAP23 route_change provider with token protection. In its
+operator-owned descriptor replace (never combine) `route_suffix` with e.g.
+`"route_domains":[{"domain":"example.org","apex":true,"subdomains":true}]`.
+Up to 16 unique domains; both flags required, at least one true. Apex means
+that exact hostname; subdomains permits one additional label only. Lowercase
+ASCII DNS names, 253 characters total, labels 1–63, no wildcards, IP literals,
+IDNA prefixes, ports or paths. Explicit local allow for provider, route_change
+and route_publish. Only non-default, distinct, pinned profiles are choices.
+The deployment operator must verify ownership, reserve a dedicated ingress
+and exclude existing or administrative hosts. Do not delegate a parent zone
+if it contains protected children. Pre-route DNS and TLS for that scope.
+Publication does not create DNS records, grant access, change a tunnel or
+provision a certificate. Never fall back to the private administration root.
+
+Preview, apply and confirm carry service (unique short ID), template,
+operation route_publish, hostname and profile. The exact hostname, provider
+policy, destination and previous revision are bound to the plan. CAP26 peer
+route.intent is route_publish during creation; echo the entire route object.
+Only a proven absent host can be claimed. Confirm independently within 90 s;
+on failure restore only the original binding. For a lost response use the
+original session and receipt ID, not another application. Confirmed rows
+retain their hostname independent of service ID; later CAP25 route_change
+requires its own permission, cannot rename and rechecks scope.
+
+### Optional nginx publisher
+
+`components/system_runtime/route_publisher.py` is a backend for two separate
+operator services, not a daemon started by Core. Once per dedicated ingress:
+
+1. Supply `render(root, sockets, domains, provider)` with a new pinned CAP23
+   descriptor without profile/default/domain fields and a map of profile IDs
+   to trusted HTTP Unix sockets. Install returned catalog bytes alongside the
+   pinned program and checker. Include the separate fragment only in a dedicated
+   TLS server block. Validate nginx before enabling. No shared fallback location.
+2. Provide adapter-owned hosts, versions and private history directories under
+   root. Allow nginx and observer read/traverse of selectors only. Use separate
+   UIDs and the authenticated CAP23 socket framing, including exact route echo,
+   nonce and sealed credential FD for Adapter only. Pin the credential hash.
+   Never let applications write selectors or supply socket paths.
+3. Observer needs fresh verified TLS fetches over the independent ingress, a
+   separate management check and distinct expected body SHA-256 values for
+   GET /.well-known/route-health on each destination. Require 404 for absent
+   hosts and /.3mm-route-denied. No redirects, retries or cached proofs.
+4. No per-route file authoring or nginx reload. A serialized compare-and-swap
+   updates one selector atomically and journals the original revision for
+   compensation. Retain history and selectors with the helper journal.
+
+### G3: park a route, retire a destination
+
+Only automatic publishers explicitly delegated destination_retire by the
+operator (optional G1 input `"lifecycle": true`, independent of network_access)
+can offer parking on existing published routes. Use matching Core, adapter,
+observer and listener; initialize the explicit empty route index before use.
+An independent 404 on both / and the health path, denial and management
+checks are required to keep a stopped publication. The existing
+route_change grant covers stopping and resuming with the same guarded
+transaction, rollback window and independent probe. Never publish to
+absent. A parked route still owns its hostname and service ID.
+The [UI contract](EXTENSION_UI_V1.md#g3--жизнен-цикъл-на-дестинациите)
+separates irreversible retirement from route changes. Recheck all bound
+routes under the mutation lock at preview and approval; reject active use,
+unfinished operations, changed evidence or missing proof. Keep slot,
+source and alias reserved even on restore. Inactive application packages
+and revoked network targets cannot be selected as new targets. Restore
+the original dependency before a change if the independent baseline
+cannot be proven. A different package requires a fresh registration.
+
+### G2: administrator policy within a reserved network boundary
+
+The [UI contract](EXTENSION_UI_V1.md#g2--права-за-мрежови-дестинации) requires
+separate administrator approval of host.destination_policy and host.provider,
+matching operator delegation and a current UI/session/installation binding.
+The offline operator may supply network_access = {networks, endpoints}
+on a new isolated publisher. Up to 32 exact public local HTTP ports or
+private IPv4/port pairs on reserved isolated subnets, never discovery.
+Exclude routers, control listeners, assigned host addresses and sensitive
+services. Keep the operating system ceiling fixed. The UI can toggle only
+one reserved pair, never add a subnet or loosen the service sandbox.
+
+Start disabled. Under the release lock recheck authority, actor, exact
+source, current policy revision, assignment and deadline at approval.
+One atomic root-owned network.json is used for admission and every live
+network fetch. Missing, stale or invalid state must not permit traffic.
+Revocation blocks subsequent requests without deleting aliases or changing
+routes. An already sent HTTP request cannot be recalled. Do not mix in
+static network origins. Existing publishers do not acquire this ability.
+
+Optional field on the G1 input below, only for a separately reviewed publisher:
+
+```json
+{"network_access":{"networks":["192.168.10.0/24"],"endpoints":[
+  {"kind":"local","port":9100},{"kind":"lan","ip":"192.168.10.12","port":80}
+]}}
+```
+
+Use an empty networks list for local-only. Networks are validation bounds
+(/24 to /30), not service grants. The generated service allows only the
+reserved /32 addresses and denies other IPs; its listener checks the exact
+port and live permission before fetching and again before returning content.
+Use the reviewed listener and matching unit together, with root-owned
+bank/network.json (0644 inside the private bank), included in verified
+backup and restore. Do not copy a policy between publishers or boundaries.
+
+### Offline preparation of a dedicated publisher
+
+G1 is an operator operation, not a new extension action. Use one private Linux
+staging directory per publisher. The reviewed input is a closed JSON object:
+service name, permitted administrator module, provider version and target,
+distinct adapter/observer/edge UIDs, dedicated socket group, fixed delegated
+domains, baseline HTTP socket profiles with expected response digests,
+automatic application slot count and a distinct administration probe hostname.
+Supply SHA-256 pins for the independently approved adapter, observer and their
+units. The transport, OS identities, credentials, trusted TLS roots and server
+block are operator-owned prerequisites; do not generate, copy or activate them
+from an extension. No LAN or local ports are enabled by default.
+
+Generate the catalog, separate TLS fragment, listener unit, both peer inputs
+and empty isolated state together. Re-running on an initialized tree must
+validate the same inputs and preserve assignments, selectors and receipts.
+Reject missing state, unrecognized files, inconsistent assignments and pending
+operations. Back up only a quiescent isolated tree, retain its digest separately
+and restore only to a new directory. Never overlay a live or shared journal.
+
+Example input (illustrative pins only; replace them with hashes of reviewed
+artifacts and supply actual dedicated IDs and probe body digests):
+
+```json
+{
+  "name":"public-demo","module":"org.example.admin","version":"1.0.0",
+  "target":"separate-edge","adapter_uid":31001,"observer_uid":31002,
+  "edge_uid":31003,"socket_group":"example_edge","slots":8,
+  "domains":[{"domain":"example.org","apex":true,"subdomains":false}],
+  "management_host":"admin.example.net",
+  "profiles":{"welcome":{"socket":"/run/example/home.sock",
+    "health":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+  "pins":{
+    "adapter":"1111111111111111111111111111111111111111111111111111111111111111",
+    "adapter_unit":"2222222222222222222222222222222222222222222222222222222222222222",
+    "observer":"3333333333333333333333333333333333333333333333333333333333333333",
+    "observer_unit":"4444444444444444444444444444444444444444444444444444444444444444"
+  }
+}
+```
+
+From the Core source or full release, use its Python environment. The owner
+of the spec and staging parent must be the invoking user. Use a private,
+trusted local filesystem, no concurrent writers and new output paths.
+
+```sh
+python -m deployment.prepare_publisher spec.json prepare bundle
+python -m deployment.prepare_publisher spec.json verify bundle
+python -m deployment.prepare_publisher spec.json backup bundle archive
+python -m deployment.prepare_publisher spec.json restore archive restored --sha256 DIGEST_FROM_BACKUP
+python -m deployment.prepare_publisher next.json upgrade archive candidate --sha256 DIGEST_FROM_BACKUP
+python -m deployment.prepare_publisher next.json verify candidate
+```
+
+The archive is a private directory, not a tarball. Retain the printed digest
+in a separate trusted location. Repeat prepare only on the same existing
+bundle with the same spec; use verify when checking an upgrade (it will not
+create missing state). An incompatible definition or changed rendered file
+requires separate migration review. Never use a fresh bundle to recover a
+missing live registry.
+
+**G4.2 — adding controls to an existing publisher.** Supply the complete
+reviewed next spec. Only add previously absent `lifecycle: true` and/or
+`network_access` (see G2). The command checks the old spec and state against
+the separately retained backup digest. It refuses to resize the bank, alter
+an existing network boundary, replace peer pins, change identities or domains,
+or overwrite the input or an existing output. New endpoints start disabled.
+Adding lifecycle alone preserves any existing network decisions and revision.
+The output preserves registrations, receipts, history and active selectors.
+Its digest is **not** the backup digest; record both separately.
+
+This is offline staging, not a way to change a live provider through the UI.
+Use only a complete, stopped G1 export. A custom installation with extra
+delegated origins, different peer protocols, custom edge locations or a shared
+journal is not a G1 export. Do not discard those inputs to make it pass.
+Use a separately reviewed isolated publisher or plan a dedicated migration
+with its own rollback window. No application permissions are granted by this
+command; both the UI grants and matching publisher permissions are required.
+
+- `catalog/`: provider, baseline selectors and executable checker. The
+  separate operator transport must match the pinned binaries and units.
+  `adapter.json` and `observer.json` bind the same raw descriptor and selector
+  set. Supply fingerprints to Observer and the independent HTTPS management
+  probe separately. No placeholder digest is evidence of a working service.
+- `edge.locations` belongs only in the reviewed dedicated TLS server;
+  `listener.service` is the isolated slot listener, not an enabled service.
+- For a stopped publisher, take a coherent offline export under the operator's
+  release lock: `bank/bindings.json` from its destination directory, `routes/`
+  from the adapter root, and `journal/` containing the publisher-only subset of
+  `.created-routes` and the corresponding applied publication receipts. Exclude
+  unrelated data. Never take this export while a guard/operation is pending.
+  The command does not read live state or replace the full operator backup of
+  the journal, credentials, UID assignments, TLS and provider configuration.
+  Staging files belong to the invoking user. Apply the separate role ownership
+  and permissions in the publisher contract before deployment; do not serve
+  a staging tree in place.
+
+## CAP28: domain setup on a managed ingress
+
+The private Core UI links administrators of route-capable extensions to
+`/extensions/domain-setup` in a fresh document. This is not an application SDK
+action. The server requires the Core administrator session, and a separate
+unprivileged broker checks the Core UID. Core checks its pinned broker UID.
+The optional service is installed separately, not enabled by installing an
+extension. No DNS credentials are delivered to an extension or to the
+route adapter. API tokens are sent only from the secure setup page, kept
+in memory during the operation, and not part of a plan response or journal.
+
+The initial backend supports a Cloudflare full zone already active in the
+operator's account, exact free apex or one child, no conflicting records or
+wildcard, active matching edge certificate. Grant Zone Read, DNS Edit, SSL
+and Certificates Read and Cloudflare Tunnel Edit only for the target scope.
+It uses provider-managed public TLS, not an origin certificate, and does not
+change zone-wide settings, registrar delegation or a pre-existing tunnel.
+The first approved plan creates a dedicated locally managed connector;
+subsequent plans reuse that connector only for the same account. Only proxied
+CNAME records created for an exact name by this broker are eligible for undo.
+
+Preview expires in 120 seconds. Approval starts a 90-second verification
+window. Confirm explicitly after a fresh public HTTPS check reaches the
+isolated listener. Until confirmed, the name is not authorized to route.
+Timeout attempts compensation using the original receipt and current record
+identity. Uncertain API writes, conflicting edits, failed compensation or a
+broker restart mid-transaction can require operator review. Do not retry
+blindly: compare the broker's private transaction journal with Cloudflare.
+The broker intentionally does not store a reusable Cloudflare API token.
+
+Dynamic CAP27 descriptors set `route_domains: []` and `domain_registry` to
+the dedicated broker UID, distinct from both peer UIDs. The broker owns
+`/var/lib/3mm-domains/<uid>/active.json` (up to 16 exact names) and a private
+0700 directory for its own connector credentials. Never expose the private
+directory to the edge or observers. Empty registries are omitted from
+publisher discovery. After preparation, publication still requires its own
+host.route_publish approval, destination, independent proofs and confirmation.
+An application cannot select URLs, ports, administrative roots or paths.
+
+## CAP30: self-service HTTP destinations
+
+Optional expansion of [CAP29](#cap29-destination-registration), not LAN discovery.
+An administrator reviews `host.provider`, `host.destination_add` and the separate
+`host.destination_define` action. The publisher must opt in to both destination
+operations as well as the CAP29 provider operations. Existing CAP29-only
+publishers do not grant any additional access. See the [UI](EXTENSION_UI_V1.md#cap30--нова-дестинация).
+
+**Once per dedicated publisher, offline:** include an `automatic` policy in
+the provider passed to `route_publisher.render(..., publisher=name)`. Example
+for an isolated network with exclusively public HTTP endpoints:
+
+```json
+{"count":8,"applications":true,"local_ports":[9100,9101],"lan_ports":[80],"networks":["192.168.10.0/24"]}
+```
+
+Use empty lists to disable a network class. Restrict LAN to isolated RFC1918
+/24–/30 networks, reserve addresses, exclude management/default routers and
+other private content by firewall, and reserve local ports exclusively for
+public endpoints. Do not select general household/office networks, shared
+listeners or ports that may be reassigned. HTTP on the LAN is unencrypted.
+Only fixed GET / (200, bounded public content, sandboxed page without scripts,
+no assets, redirects, client headers or credentials) is supported for these
+two classes. Health checks make a fresh request, not an identity guarantee.
+
+The renderer generates the slot selectors, nginx locations and closed
+`check` (install executable, omit input check for a new automatic provider).
+Use `selector_digests(descriptor)` for the two peer transport pins. The existing
+CAP27 baseline plus all origins and slots must fit 32 selectors. Use the same
+raw provider.json for both peers and listener. Generate the isolated service
+with `destination_pool.listener_unit(name, policy, edge_uid, socket_group)`;
+use a dedicated socket group shared with the edge only. The public-web UID
+needs read access to that descriptor and any delegated domain registry,
+not the operator secrets. The service requires the matching Core release,
+public runtime and a dedicated ingress forwarding the validated public Host.
+Never install this via extension code or silently replace a site's listener.
+
+Provision `/var/lib/3mm-managed-services/.destinations/<name>` root:3mm-public
+0750 with root-owned non-writable-by-others ancestors (traversable), and
+only on **first** installation create root-owned `bindings.json` containing
+`{}` (0644 inside this directory). Back up and restore it together with the
+publisher and journal. Never reset, reorder or repoint assigned slots.
+The helper writes this file atomically under its release lock. No per-source
+unit, nginx edit, restart, DNS or tunnel operation is part of enrollment.
+
+Core derives application options from validated active non-compatibility
+public GET declarations (fixed path, up to 128). It rechecks the selection
+at preview and approval, and checks the package on dispatch. The listener
+uses only that path, redirects / to it, and retains existing public form,
+guest-session and origin enforcement. No administration, arbitrary URL,
+filesystem path or command input. Registration never activates a route.
+Publish and switch only with CAP27's independent checks and rollback.
+
+## CAP29: destination registration
+
+An opt-in CAP27 publisher can delegate named HTTP origins independently of
+public routing. Administrator UI: [SDK](EXTENSION_UI_V1.md#cap29--добавяне-на-дестинация),
+`host.provider` read plus reviewed `host.destination_add` action. Operator
+allowlist: provider, route_change, route_publish and destination_add for the
+managing module. No scanning, raw upstream, credential or configuration API.
+Registration assigns a unique, append-only profile ID to one unused origin
+for this publisher (visible to its route consumers). It never makes a public
+change. Publication and switching still need their own action and proofs.
+
+Provisioning: supply optional `origins` in the operator descriptor passed to
+`components.system_runtime.route_publisher.render`. Use the original descriptor
+for both peers. Example entries (replace health with distinct lowercase
+64-hex SHA-256 values of actual successful GET /.well-known/route-health bodies):
+
+```json
+{
+  "store": {"kind":"application","module":"org.demo.store","package":42,"socket":"/run/store/public.sock","health":"<digest>"},
+  "display": {"kind":"local","ip":"127.0.0.1","port":9101,"health":"<digest>"},
+  "board": {"kind":"lan","ip":"192.168.10.24","port":80,"health":"<digest>"}
+}
+```
+
+Only dedicated public HTTP endpoints are eligible. Application and local
+origins use a dedicated Unix socket or loopback high port. LAN is an exact
+private IPv4 and port, not a network grant. HTTP to a LAN origin is plaintext:
+use only on a trusted isolated link for public content. Operators must exclude
+the host's own addresses, administration, secrets and shared services, pin
+device addresses and restrict edge egress. Never bind a generic Core listener.
+Application package ID and active state are checked at enrollment and route
+preview/apply/confirm. This is not a continuous runtime lease: disable access
+at the origin when retiring it; never reuse an endpoint for another service.
+
+Provision the dedicated edge with the generated locations, both peers and
+a pinned checker accepting exactly the canonical approved profile bytes
+(`host._json(row)` for new origins). No existing publisher opts in implicitly.
+Operator changes to the pool require coordinated provisioning; do not repoint
+an enrolled origin. Combined maximum 32 profiles including absence. Current
+implementation requires an existing CAP27 baseline (absence + a static profile).
+The helper serializes approval, rechecks authority, policy, validator and
+120-second plan, and atomically persists the binding under the private managed
+service journal. Only registered names enter CAP27. No web delete or overwrite.
+An uncertain response is reconciled by listing, not blind approval retries.
+
 ## Current-administrator device reads (2026-10-25)
 
 Application routes may declare `administration_reads: ["devices.list"]` and/or

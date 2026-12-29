@@ -1,9 +1,20 @@
 # Current working state
 
-Updated: 2026-12-07. For older decisions, see the [history through November 25](WORKING_STATE_HISTORY_2026-11-25.md)
+Updated: 2026-12-29. For older decisions, see the [history through November 25](WORKING_STATE_HISTORY_2026-11-25.md)
 and the [November 26 handoff](https://github.com/ldobranov/3mm/blob/8d3ecdb1d2dfad430892bc45680fd3b80b02758f/docs/WORKING_STATE.md).
 
 ## Active task and next result
+
+**Core 0.3.24 candidate — platform support for managed services and routes.**
+The [G5 integration](CORE_SIMPLIFICATION_PLAN.md#план-за-завършване-на-gateway)
+is closed on base 42143c5. The Gateway application is a separate delivery.
+Exclude the independent localization, terminal and Cockpit work. The clean
+Core group passed on Linux (8,220 passed, 619 conditional skips); frontend
+1,070 passed, type checks and build passed. Full device acceptance used a
+separate card. Require green main push CI for the exact version commit before
+tagging v0.3.24. No device deployment.
+
+## Earlier work
 
 **Local [0.3.23 candidate](RELEASE_NOTES_0.3.23.md), not published.** CAP10/11
 (`343e604`) and [CAP12 email](EXTENSION_PLATFORM_V2_PUBLIC_CONTRACTS.md#cap12--smtp-notifications)

@@ -452,6 +452,10 @@ def test_public_http_response_supports_bounded_cacheable_binary_assets():
 
 
 @pytest.mark.parametrize('reads,audience', [(['devices.list'], 'operator'), (['devices.list'], 'public'),
+    (['host.inventory'], 'operator'), (['host.inventory'], 'public'), (['host.inventory'], 'kiosk'),
+    (['host.inventory', 'host.inventory'], 'administrator'),
+    (['host.provider'], 'operator'), (['host.provider'], 'public'),
+    (['host.security'], 'operator'), (['host.security'], 'public'), (['host.security'], 'kiosk'),
     (['devices.detail', 'devices.detail'], 'administrator'), (['devices.delete'], 'administrator')])
 def test_administration_reads_require_explicit_unique_administrator_declarations(reads, audience):
     with pytest.raises(ValueError):
@@ -460,6 +464,17 @@ def test_administration_reads_require_explicit_unique_administrator_declarations
 
 
 @pytest.mark.parametrize('actions,audience', [(['modules.install'], 'public'), (['capabilities.invoke'], 'operator'),
+    (['host.install'], 'operator'), (['host.configure'], 'public'), (['host.start'], 'kiosk'),
+    (['host.tunnel_connect'], 'operator'), (['host.dns_change'], 'public'), (['host.access_change'], 'kiosk'),
+    (['host.route_create'], 'operator'), (['host.route_create'], 'administrator'),
+    (['host.route_publish'], 'operator'), (['host.route_publish'], 'administrator'),
+    (['host.destination_add'], 'operator'), (['host.destination_add'], 'administrator'),
+    (['host.destination_define'], 'administrator'), (['host.destination_define', 'host.destination_add'], 'operator'),
+    (['host.destination_policy'], 'operator'), (['host.destination_policy'], 'administrator'),
+    (['host.destination_retire'], 'operator'), (['host.destination_retire'], 'administrator'),
+    (['host.tls_renew'], 'administrator'), (['host.tls_issue'], 'operator'), (['host.token_activate'], 'public'),
+    (['host.token_revoke'], 'kiosk'), (['host.token_read'], 'administrator'),
+    (['host.exec'], 'administrator'), (['host.stop','host.stop'], 'administrator'),
     (['modules.install','modules.install'], 'administrator'), (['devices.reset'], 'administrator')])
 def test_administration_actions_are_closed_unique_and_administrator_only(actions,audience):
     with pytest.raises(ValueError):

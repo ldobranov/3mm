@@ -1,0 +1,38 @@
+[Unit]
+Description=3mm local publisher observer
+PartOf=3mm-core.service
+After=3mm-core.service
+ConditionPathExists=/etc/3mm/managed-services/device-routes/.bootstrap
+ConditionPathExists=/var/lib/3mm-managed-services/device-routes/provider.json
+
+[Service]
+Type=exec
+User=route3mm-observer
+Group=route3mm-edge
+WorkingDirectory=/opt/3mm/current
+RuntimeDirectory=route3mm-observer
+RuntimeDirectoryMode=0700
+ExecStart=/opt/3mm/current/.venv/bin/python -IB /var/lib/3mm-managed-services/device-routes/program observer
+ExecStartPost=+/usr/bin/python3 -IB /opt/3mm/current/components/system_runtime/publisher_peer.py observer bind
+IPAddressAllow=localhost
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX AF_INET
+Restart=on-failure
+RestartSec=4
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+InaccessiblePaths=-/var/lib/3mm -/etc/3mm/3mm.env -/var/lib/3mm-managed-services/.journal
+TasksMax=48
+MemoryMax=128M
+LimitNOFILE=192
+LimitCORE=0

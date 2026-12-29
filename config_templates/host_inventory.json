@@ -1,0 +1,6 @@
+{
+  "3mm-core": null,
+  "3mm-web": null,
+  "nginx": "nginx",
+  "cloudflared": "cloudflared"
+}

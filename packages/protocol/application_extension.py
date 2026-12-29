@@ -164,8 +164,15 @@ class ApplicationRouteV1(StrictApplicationModel):
     delegated_operations: tuple[str, ...] = Field(default=(), max_length=16)
     private_files: ApplicationUiFilesV1 | None = None
     # Human administrator reads, separate from the service's resource authority.
-    administration_reads: tuple[Literal["devices.list", "devices.detail", "modules.list", "capabilities.list", "capabilities.state", "commands.get", "resources.inspect"], ...] = Field(default=(), max_length=7)
-    administration_actions: tuple[Literal["modules.install", "modules.disable", "capabilities.invoke"], ...] = Field(default=(), max_length=3)
+    administration_reads: tuple[Literal["devices.list", "devices.detail", "modules.list", "capabilities.list", "capabilities.state", "commands.get", "resources.inspect", "host.inventory", "host.security", "host.provider"], ...] = Field(default=(), max_length=10)
+    administration_actions: tuple[Literal[
+        "modules.install", "modules.disable", "capabilities.invoke",
+        "host.install", "host.start", "host.stop", "host.restart", "host.configure",
+        "host.tls_issue", "host.tls_renew", "host.token_activate", "host.token_revoke",
+        "host.tunnel_connect", "host.tunnel_create", "host.dns_change", "host.route_change", "host.access_change",
+        "host.route_create", "host.route_publish", "host.destination_add", "host.destination_define",
+        "host.destination_policy", "host.destination_retire",
+    ], ...] = Field(default=(), max_length=23)
     layout: Literal["application", "kiosk"] = "application"
     navigation: bool = True
     order: int = Field(default=100, ge=0, le=10_000)
@@ -182,6 +189,13 @@ class ApplicationRouteV1(StrictApplicationModel):
             raise ValueError("administration reads require an administrator route")
         if len(self.administration_reads) != len(set(self.administration_reads)):
             raise ValueError("administration reads must be unique")
+        if "host.tls_renew" in self.administration_actions and "host.restart" not in self.administration_actions:
+            raise ValueError("Local TLS renewal requires the restart action")
+        if "host.destination_define" in self.administration_actions and "host.destination_add" not in self.administration_actions:
+            raise ValueError("Destination definition requires destination registration")
+        if {"host.route_create", "host.route_publish", "host.destination_add", "host.destination_policy",
+            "host.destination_retire"}.intersection(self.administration_actions) and "host.provider" not in self.administration_reads:
+            raise ValueError("Route creation requires reviewed provider discovery")
         if len(self.administration_actions) != len(set(self.administration_actions)):
             raise ValueError("administration actions must be unique")
         if len(self.required_permissions) != len(set(self.required_permissions)):

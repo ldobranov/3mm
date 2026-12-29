@@ -59,8 +59,9 @@ class GuestPage:
 
 
 class PublicWebRuntimeClient:
-    def __init__(self, socket_path: Path, timeout_seconds: float = 35) -> None:
+    def __init__(self, socket_path: Path, timeout_seconds: float = 35, *, target: tuple[str, int] | None = None) -> None:
         self.socket_path = socket_path
+        self.target = target
         self.timeout_seconds = timeout_seconds
 
     def request(
@@ -82,6 +83,8 @@ class PublicWebRuntimeClient:
             "query": dict(query),
             "headers": dict(headers),
         }
+        if self.target is not None:
+            request['target'] = list(self.target)
         if form is not None:
             request['form'] = dict(form)
         if guest is not None:

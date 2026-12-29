@@ -1,0 +1,61 @@
+diff --git a/tests/g4.test.ts b/tests/g4.test.ts
+index b998c8a..3bde4ae 100644
+--- a/tests/g4.test.ts
++++ b/tests/g4.test.ts
+@@ -19,3 +19,6 @@ vi.mock('@/utils/language-api', () => ({
+
+-const dir = process.env.THREE_MM_G4_DIR
++import PublisherSetup from '@/views/PublisherSetup.vue'
++vi.mock('@/utils/runtime-config',()=>({getBackendUrl:async()=>''}))
++vi.mock('@/utils/auth',()=>({getToken:()=> 'lab-session'}))
++const dir = process.env.THREE_MM_G43_DIR
+ const ui = {entrypoint_id:'gateway', artifact_sha256:'a'.repeat(64), built_ui_sha256:'b'.repeat(64)}
+@@ -84,2 +87,23 @@ it.skipIf(!dir)('G4 registers, publishes, switches, reopens and verifies rollbac
+   sessionStorage.clear()
++  window.history.replaceState({},'', '/extensions/publisher-setup?module=org.example.test&entry=gateway&source='+ui.artifact_sha256+'&build='+ui.built_ui_sha256)
++  vi.stubGlobal('fetch',async(url:string,opts:RequestInit)=>{
++    const data=await exchange(url.slice(url.indexOf('/ui-host/')),JSON.parse(String(opts.body)))
++    return {ok:true,json:async()=>data}
++  })
++  const wizard=mount(PublisherSetup)
++  await wizard.get('input').setValue('example.org')
++  await wizard.get('textarea').setValue('9100\n192.168.10.12:9101')
++  await wizard.get('form').trigger('submit')
++  await flushPromises()
++  await tail
++  await flushPromises()
++  expect(wizard.get('section').text()).toContain('example.org')
++  await wizard.get('section button').trigger('click')
++  await flushPromises()
++  await tail
++  await flushPromises()
++  expect(wizard.find('form').exists()).toBe(false)
++  expect(wizard.find('section').exists()).toBe(false)
++  wizard.unmount()
++  vi.unstubAllGlobals()
+   let w = render()
+@@ -158,3 +182,3 @@ it.skipIf(!dir)('G4 registers, publishes, switches, reopens and verifies rollbac
+     const review = w.get('.review').text()
+-    for (const value of ['front','example.org','isolated','→ '+profile]) expect(review).toContain(value)
++    for (const value of ['front','example.org','device-edge','→ '+profile]) expect(review).toContain(value)
+     await click('apply')
+@@ -185,3 +209,3 @@ it.skipIf(!dir)('G4 registers, publishes, switches, reopens and verifies rollbac
+     await click('tab-destinations')
+-    await change('destination-publisher','sample')
++    await change('destination-publisher','device-routes')
+     expect(values('policy-target').sort()).toEqual([local,lan].sort())
+@@ -194,3 +218,3 @@ it.skipIf(!dir)('G4 registers, publishes, switches, reopens and verifies rollbac
+     await click('tab-publish')
+-    await change('publisher','sample')
++    await change('publisher','device-routes')
+     await change('route-name','front')
+@@ -198,3 +222,3 @@ it.skipIf(!dir)('G4 registers, publishes, switches, reopens and verifies rollbac
+     expect((w.get('#hostname').element as HTMLInputElement).value).toBe('example.org')
+-    expect(values('destination')).toEqual(expect.arrayContaining(['blue','shop','clock','screen']))
++    expect(values('destination')).toEqual(expect.arrayContaining(['welcome','shop','clock','screen']))
+     await change('destination','shop')
+@@ -220,3 +244,3 @@ it.skipIf(!dir)('G4 registers, publishes, switches, reopens and verifies rollbac
+     await click('tab-lifecycle')
+-    await change('life-publisher','sample')
++    await change('life-publisher','device-routes')
+     await change('life-destination','clock')

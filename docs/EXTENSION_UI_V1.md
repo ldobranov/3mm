@@ -325,6 +325,288 @@ popup-ът остава inline в същия UiSurface/диалог, без tele
 Поставете `autofocus` върху безопасния Cancel control при опасни операции;
 extension-ът остава собственик на pending/cancel policy и защитната фраза.
 
+## CAP23.1
+
+За локален системен опис с manifest v2 добавете в съответния маршрут в
+`application-extension.json` полетата `"audience": "administrator"` и
+`"administration_reads": ["host.inventory"]`. Не е операция на фоновата услуга.
+Използвайте публичния UI host v1 в прегледания екран:
+
+```ts
+const host = useApplicationHost()
+const snapshot = await host.administration.host.inventory()
+// snapshot.services, snapshot.listeners, snapshot.incomplete_tables
+```
+
+Не подавайте аргументи. Проверявайте наличието на метода и декларацията в
+`getInfo().features.administration_reads` при работа с различни версии на Core.
+При отказ или недостъпност скрийте предишните резултати. Не ги заменяйте с
+примерни данни, отбелязани като реални.
+
+- `schema_version: 1`, `observed_at` (начало на прочита, UTC) и `revision`
+  (SHA-256 на нормализираното съдържание без часа). Това не е удостоверение,
+  заключване на порт или разрешение за промяна.
+- `services[]`: `id` без суфикс .service, `state` (включително `not_found`
+  или `unknown`), `startup` (режим на systemd или null), `package_version`
+  (инсталиран Debian пакет или null, не непременно работещият бинарен файл).
+  `ownership: "unknown"` — откриването не доказва собственост. Няма действия.
+- `listeners[]`: `transport` (tcp/tcp6 за LISTEN, udp/udp6 за несвързани
+  локални сокети), `port`, `scope` (loopback/any/interface). Не свързвайте порт
+  с услуга по предположение. Не се проверява достижимост от интернет.
+  `incomplete_tables` изброява липсващи, прекъснати или ограничени таблици.
+  Дори пълен моментен опис не гарантира, че липсващ порт е свободен.
+
+## CAP23.2 и CAP23.3
+
+Само на прегледан маршрут с `audience: "administrator"`. Декларирайте отделно
+нужните `administration_actions`: `host.install`, `host.start`, `host.stop`,
+`host.restart`, `host.configure`. Описът не дава тези права и не е необходим.
+Нужен е и [локален доставчик](EXTENSION_PLATFORM_V2_PUBLIC_CONTRACTS.md#managed-services)
+с разрешение за точния module ID и действие. Няма достъп от фоновата услуга.
+
+```ts
+const api = useApplicationHost().administration.host
+// Запазете идентификатора преди изпращане: 32 малки шестнадесетични символа.
+const plan = await api.preview('sample', 'configure', requestId, 'green')
+// Покажете service/version, state, previous → profile, config_sha256 и expires_at.
+// Само при отделно действие на администратора, с оригиналния обект:
+const result = await api.apply(plan)
+// След загубен отговор проверете първоначалната заявка, без ново apply:
+// await api.receipt('sample', 'configure', requestId)
+```
+
+Четвъртият параметър е задължителен само за `configure`. Останалите операции
+приемат само услуга, действие и идентификатор. Не предавайте URL, команда,
+път, съдържание на файл или тайна. Прегледът е валиден до 120 секунди
+(`expires_at` в Unix секунди); нов преглед за същата услуга го заменя.
+Не копирайте или сериализирайте плана за прилагане. При отказ в прозореца
+за потвърждение методът връща `null` и не изпраща промяна.
+
+`applied` е потвърдена локална операция, `restored` е отхвърлена промяна
+с възстановена предишна конфигурация. При `unconfirmed`, прекъсване или
+недостъпна разписка не повтаряйте командата; поискайте локална проверка.
+Работещ процес не доказва работещ сайт, TLS или тунел.
+
+## CAP23.4
+
+Само за администраторски маршрут и предварително [подготвена локална услуга](EXTENSION_PLATFORM_V2_PUBLIC_CONTRACTS.md#cap234-local-device-tls-and-sealed-service-tokens).
+Декларирайте `host.security` в `administration_reads` за статус. В
+`administration_actions` включете само необходимите действия: `host.tls_issue`,
+`host.tls_renew` (изисква и `host.restart`), `host.token_activate`,
+`host.token_revoke`. Няма автоматично предоставяне на права.
+
+```ts
+const api = useApplicationHost().administration.host
+const status = await api.security('sample', readId)
+// Отделен идентификатор за промяната; първоначално издаване при спряна услуга.
+const plan = await api.preview('sample', 'tls_issue', requestId)
+// Покажете plan.dns_name и състоянието. Само след избор от администратора:
+const result = await api.apply(plan)
+```
+
+Статусът съдържа `dns_name`, `issuer_sha256`, `certificate_sha256`,
+`not_after` (Unix секунди; липсващи стойности са `null`), `token_pending`
+и `token_active`. Това е локално състояние, не проверка за достъп през интернет.
+`public_tls` остава `unknown`. При подновяване на работеща услуга има кратък
+рестарт. За токени се управляват само локалните записи; администраторът
+подготвя тайната извън приложението. Не събирайте пароли или токени в UI.
+Важат същите правила за отказ, разписка и непотвърден резултат като по-горе.
+
+## CAP23.5 и CAP23.6
+
+За прегледан маршрут `administrator`: `host.provider` в `administration_reads`
+за свежо наблюдение. Отделни `administration_actions`: `host.tunnel_connect`,
+`host.tunnel_create`, `host.dns_change`, `host.route_change`, `host.access_change`,
+или `host.configure` за локален профил. Всяко изисква [локално одобрена цел
+и независима проверка](EXTENSION_PLATFORM_V2_PUBLIC_CONTRACTS.md#cap235-and-cap236-guarded-provider-operations).
+Без тях показвайте „Не е настроено“ или „Неизвестно“, не примерен успех.
+
+**[CAP25 — динамични маршрути](EXTENSION_PLATFORM_V2_PUBLIC_CONTRACTS.md#cap25-approved-route-discovery).**
+Използвайте `useApplicationHost().administration.host.routes(readId)` за списъка,
+а `host.routeStatus(row.service, freshId)` за избрания вход. Всяко четене ползва
+нов идентификатор. Не поддържайте списък с имена в приложението. Показвайте
+превод по `label_key` и `description_key`, а при липса — идентификаторите
+на услугата, целта и профила. Празен списък и неуспешен прочит са различни
+състояния. При липса на `host.route_change` показвайте само наблюдение.
+
+Преди промяна изисквайте `ready`, `observer_ready`, същата цел и познат текущ
+профил. Дайте избор от останалите `row.profiles`. Извикайте
+`host.preview(row.service, row.operation, changeId, selected.id)` и сверете
+`target`, `previous` и `source_revision` с наблюдението. При разлика обновете
+списъка и поискайте нов избор. Запазете отделните действия за прилагане и
+потвърждение, срока за връщане и проверката по оригиналния номер.
+
+### CAP26
+
+[Създаване на маршрут](EXTENSION_PLATFORM_V2_PUBLIC_CONTRACTS.md#cap26-guarded-route-creation)
+само от администратор с отделно `host.route_create` в `administration_actions`
+и `host.provider` в `administration_reads`. Няма автоматично одобрение.
+
+```ts
+const host = useApplicationHost().administration.host
+const templates = await host.routeTemplates(readId)
+// Изричен избор на шаблон t, кратко име name и профил destination от t.profiles.
+const plan = await host.preview(name, 'route_create', changeId, destination.id, t.service)
+// Преди прилагане сверете plan.template, target, hostname, profile и source_revision.
+// Очакваният адрес е name + '.' + t.suffix. При разлика отхвърлете плана.
+// Само по действие на администратора: await host.apply(plan)
+// Само след независима проверка при pending: await host.confirm(plan)
+// Ако отговорът липсва: await host.receipt(name, 'route_create', changeId)
+```
+
+Показвайте отделно липсващ API, празен списък и отказ. Не приемайте
+URL, IP, порт, команда или произволна конфигурация. Не създавайте DNS запис.
+При отказ от запазване оставете Core да възстанови предишното състояние;
+показвайте резултата от разписката. След `applied` обновете `host.routes`.
+Новите записи включват `hostname`; при единствен профил няма избор за смяна.
+
+### CAP27
+
+[Публикуване със собствен домейн](EXTENSION_PLATFORM_V2_PUBLIC_CONTRACTS.md#cap27-delegated-domain-publishing):
+изисква администратор, `host.provider` и отделно одобрено `host.route_publish`.
+Покажете избор на вход, домейн от `publisher.domains`, точен адрес или един
+поддомейн според `apex` и `subdomains`, и дестинация от `publisher.profiles`.
+Вътрешното име не определя адреса. Не предлагайте стария тестов шаблон като заместител.
+
+```ts
+const host = useApplicationHost().administration.host
+const publishers = await host.routePublishers(readId)
+// След избор на publisher, destination, name и пълно DNS име hostname:
+const plan = await host.preview(name, 'route_publish', changeId, destination.id, publisher.service, hostname)
+// Сверете точния адрес, вход, цел, профил и ревизия. Само с изрично одобрение:
+// await host.apply(plan)
+// При pending и независима проверка до 90 s: await host.confirm(plan)
+// При прекъсване: await host.receipt(name, 'route_publish', changeId)
+```
+
+При `applied` обновете `host.routes`. За смяна на дестинация използвайте
+`host.route_change` без нов адрес. Разграничавайте празен каталог, отказ и
+липса на поддръжка. DNS и сертификатът трябва вече да водят към одобрения вход.
+
+### G3 — жизнен цикъл на дестинациите
+
+За съществуващ публикуван маршрут с hostname само когато routes() предлага
+профил `absent`: покажи отделно „Спри публикацията“ (404, адресът остава
+запазен), не го избирай по подразбиране. Използвай обичайния route_change
+с profile='absent', Preview → Apply → независима проверка → Confirm.
+От absent може да се пусне отново с друг предложен профил. Не създавай
+повторно маршрут. При неуспешна проверка не потвърждавай.
+
+Отделно действие за administrator `host.destination_retire` с read
+`host.provider`. Наличност само при делегация от издателя.
+```ts
+// host = useApplicationHost().administration.host
+const {entries} = await host.destinationLifecycle(publisher, readId)
+// entries: readonly {origin:string, destination:string, kind:'application'|'local'|'lan',
+//                    state:'available'|'blocked'|'retired'}[]
+const plan = await host.previewDestinationRetirement(publisher, destination, changeId)
+// plan: {publisher, origin, destination, kind, state, request_id, plan_id, expires_at}
+const status = await host.approveDestinationRetirement(plan) // 'retired' | null
+```
+По един нов 32-символен малък hex ID, оригинален план до 120 s. Само за
+автоматични дестинации. available не доказва здраве или липса на маршрути.
+blocked: проверете пакета или мрежовото право. При заетост първо сменете
+или спрете всички свързани маршрути. Извеждането е окончателно, НЕ освобождава
+име, източник или място. При slot=null е необходима нова подготовка от оператор.
+Не подменяйте пакет автоматично. При неясен резултат прочетете статуса
+отново без автоматично повторение. Без право не показвайте активни контроли.
+
+### G2 — права за мрежови дестинации
+
+Отделно действие `host.destination_policy` само за administrator с read
+`host.provider`. Не е част от `host.destination_define`. Само издатели с
+изрично делегирани точни HTTP цели; не се добавят произволни мрежи, URL или
+адреси от приложението. Един преглед за една промяна. Основният SDK договор:
+
+```ts
+type Target = {kind: 'local'; port: number} | {kind: 'lan'; ip: string; port: number}
+// host = useApplicationHost().administration.host
+const {entries} = await host.destinationPolicy(publisher, readId)
+// entries: readonly {source: Target; enabled: boolean; destination: string|null}[]
+const plan = await host.previewDestinationPolicy(publisher, source, enabled, changeId)
+// plan: {publisher, source, enabled, destination, request_id, plan_id, expires_at}
+const status = await host.approveDestinationPolicy(plan) // 'applied' | null
+```
+
+ID: нови 32 малки шестнадесетични символа; предай оригиналния план до 120 s.
+Покажи точната цел, новата стойност и името на свързаната дестинация, ако има.
+Спирането блокира и съществуващ достъп; включването може да възстанови
+достъп през вече публикуван маршрут. При промяна на избора отхвърли плана.
+При неясен резултат прочети отново, без автоматично повторение.
+При липса на право или делегирани цели не показвай активен контрол.
+При управляван режим `destinationOptions` добавя `lan_targets` (списък
+от разрешени точни LAN цели, включително празен); не комбинирай адреси
+и портове. Не променяй маршрути при настройка на достъпа.
+
+### CAP30 — нова дестинация
+
+Изисква CAP29 и отделно одобрено `host.destination_define`. При липса на
+поддръжка, право или свободно място запазете обичайния списък от CAP29.
+
+```ts
+const host = useApplicationHost().administration.host
+const options = await host.destinationOptions(publisher.service, readId)
+// Избор на точно един ред от applications: {kind:'application', module, package, path}
+// или {kind:'local', port} от local_ports, или {kind:'lan', ip, port} от lan_ports.
+if (options.slot !== null) {
+  const plan = await host.previewNewDestination(publisher.service, options.slot, source, name, changeId)
+  // Покажете plan.source и името. Само след отделно действие преди изтичането:
+  await host.approveDestination(plan)
+}
+```
+
+Не въвеждайте URL. Мрежовите цели са само за публично съдържание на HTTP
+GET /, без препращане на сесии. Промяна на избора отменя прегледа. Имената
+и местата са постоянни. Обновете списъците след одобрение; не публикувайте
+автоматично. [Граници на политиката](EXTENSION_PLATFORM_V2_PUBLIC_CONTRACTS.md#cap30-self-service-http-destinations).
+
+### CAP29 — добавяне на дестинация
+
+Само за `administrator`, с декларирано `host.provider` и отделно одобрено
+`host.destination_add`. Изберете издател от CAP27. Всеки нов преглед използва
+нов request ID (32 малки шестнадесетични символа). Входът е име, не URL.
+
+```ts
+const host = useApplicationHost().administration.host
+const rows = await host.destinationOrigins(publisher.service, readId)
+// { origin, kind: 'application' | 'local' | 'lan', destination: string | null }
+// Избор само от редове с destination === null. Покажете източник, тип и име.
+const plan = await host.previewDestination(publisher.service, row.origin, name, changeId)
+// След отделно действие преди plan.expires_at (Unix секунди), без копиране на plan:
+const result = await host.approveDestination(plan) // 'added' или null при отказ
+```
+
+Името е уникално в издателя, 1–48 малки латински букви, цифри и тирета,
+започва с буква, без крайно тире, префикс `xn--` или `absent`.
+Планът важи до 120 s. При отказ или изтичане направете нов преглед. При
+прекъсване проверете списъка отново. Разграничавайте липсваща поддръжка,
+липсващо право, празен списък и вече регистрирани цели. След добавяне
+обновете списъка, `routePublishers` и `routes`. Регистрацията **не публикува**.
+За нов адрес следва отделен CAP27; за съществуващ — `route_change`.
+
+### CAP23.5 — пример за съществуващ доставчик
+
+```ts
+const api = useApplicationHost().administration.host
+const snapshot = await api.provider('sample', readId) // target, profile, ready, revision
+const plan = await api.preview('sample', 'tunnel_connect', requestId, 'connected')
+// Покажете target, previous → profile, source_revision, config_sha256 и предупреждението.
+// При отделен избор на администратора:
+const result = await api.apply(plan)
+if (result?.status === 'pending') {
+  // Покажете срока result.deadline (Unix секунди) и поискайте проверка на достъпа.
+  // Едва след НОВО изрично действие на администратора: await api.confirm(plan)
+}
+// При прекъсване: await api.receipt('sample', 'tunnel_connect', requestId)
+```
+
+Не потвърждавайте автоматично. `pending` не означава окончателен успех.
+Пазете оригиналния обект само в паметта; след презареждане проверявайте
+разписката, без да повтаряте операцията. Отказът от второто потвърждение не
+удължава 90-секундния срок. При `restored` е проверено връщането, при
+`unconfirmed` е нужна локална проверка. Статусът на услугата или доставчика
+не доказва достъпност от интернет. Не изпращайте адреси, ключове или токени.
+
 ## CAP01 resource observations in an administrator route
 
 Локално допълнение от 2026-10-27, без deployment. Administrator route може

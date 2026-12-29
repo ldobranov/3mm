@@ -23,6 +23,49 @@ or contact the Pi; it is not a replacement for a particular app's UI/build or
 hardware acceptance. Without the matching environment it stops before installing
 anything. Omitting `--reuse-env-only` opts into the ordinary dependency setup.
 
+## Isolated publisher UI acceptance (G4, opt-in)
+
+Use the independent UI project's matching G4 test driver and an empty,
+private, throwaway directory shared by both processes. Set
+`THREE_MM_G4_DIR` to that directory in both shells (use each OS's own
+absolute path). Run as a non-root Linux user with nginx and openssl:
+
+```sh
+python -B -m pytest -s -q -p no:cacheprovider backend/tests/test_publisher_acceptance.py
+```
+
+After `READY`, within 100 seconds launch the UI test from its separate
+source root with `THREE_MM_FRONTEND_DIR` set to the Core frontend directory:
+
+```sh
+node "$THREE_MM_FRONTEND_DIR/node_modules/vitest/vitest.mjs" run --config tests/vitest.config.mjs tests/g4.test.ts
+```
+
+Require both processes to pass (not skip). Use a new directory on retry;
+do not commit the request/response files. The driver mounts the real Vue
+admin component in jsdom and calls the Core SDK. The file bridge maps its
+test UI identity to an approved fixture and uses FastAPI TestClient with
+test-only sessions. Inventory and unrelated service settings are fixtures.
+An unavailable optional provider is expected. No real DNS, tunnels or
+device access. Linux uses a temporary SQLite database, signed guest app,
+Unix-socket TLS edge, local peers and two loopback HTTP servers. Only the
+two exact delegated test endpoints are mapped after policy checks. Restart
+covers the edge, destination listeners, adapter, observer and UI remount,
+not an OS reboot. This is not a packaged release or a physical LAN test.
+
+For G4.3 use a **disposable** copy of the 1.8.0 UI test tree. From its
+root apply `git apply /absolute/path/to/3mm/backend/tests/g43-ui.patch`
+to adapt the G4 driver (never apply in the independently maintained project).
+Use the same procedure with `THREE_MM_G43_DIR` instead of `THREE_MM_G4_DIR`
+and `backend/tests/test_publisher_setup.py -k empty_to_gateway` instead
+of the G4 Python file. Keep the UI test filename `tests/g4.test.ts`.
+Start with an empty state and catalog: the full installer's provisioner
+creates the slot; only the Core form can initialize it in this scenario.
+TLS is loopback-only on a random test port. The unit manager, OS identities,
+helper transport and admin health probe are doubles. Separately run
+`deployment/tests/test_publisher_peer.py` for unit verification and the
+sealed credential exchange. Neither substitutes for booting a fresh OS.
+
 ## Local work
 
 | Change | Local checks |

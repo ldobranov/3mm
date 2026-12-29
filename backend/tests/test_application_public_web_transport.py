@@ -139,6 +139,14 @@ def public(stack,request):
         if 'engine' in locals():engine.dispose()
 
 
+def test_unrelated_destination_never_dispatches(public):
+    s = public
+    client = PublicWebRuntimeClient(s.control.public_web_path, target=('org.example.other', 33))
+    with pytest.raises(PublicWebRuntimeError) as error:
+        client.request(method='GET', path='/public/hello', query={}, headers={})
+    assert error.value.status_code == 404 and s.seen() == []
+
+
 def test_public_signed_response_and_http_projection_preserve_real_core(public):
     s=public;before=s.command('fingerprint')
     result=s.public_call();assert result.body=='<h1>Public</h1>'

@@ -44,6 +44,7 @@ from components.system_runtime.application_activation import (
 )
 from components.system_runtime.application_lifecycle import application_lifecycle_operation
 from components.system_runtime.application_relational_upgrade_control import ACTIONS as UPGRADE_ACTIONS
+from components.system_runtime import managed_services
 
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
@@ -495,6 +496,16 @@ def _handle_request(
     # values before any dispatch branch can hash an array/object as an action.
     if type(payload) is not dict or type(payload.get("action")) is not str:
         return {"ok": False, "error": "invalid_request"}
+    if payload['action'] in managed_services.ACTIONS:
+        try:
+            core_uid, _ = _service_ids(service_user, service_group)
+            if type(relational_peer_uid) is not int or relational_peer_uid != core_uid:
+                raise ValueError('Core peer required')
+            value = managed_services.handle(payload, application_database)
+            return {'ok': True, 'status': 'observed', 'host': value}
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, OverflowError,
+                sqlite3.Error, subprocess.SubprocessError):
+            return {'ok': False, 'error': 'managed_service_unavailable'}
     from components.system_runtime.component_updates import ACTIONS as COMPONENT_UPDATE_ACTIONS
     if payload['action'] in COMPONENT_UPDATE_ACTIONS:
         from components.system_runtime.component_updates import ComponentUpdates, ComponentNotAccepted, validate_request
@@ -1066,7 +1077,7 @@ def _serve_connection(connection, **request_arguments):
         from components.system_runtime.platform_runtime_updates import ACTIONS as RUNTIME_UPDATE_ACTIONS
         from components.system_runtime.component_updates import ACTIONS as COMPONENT_UPDATE_ACTIONS
         from components.system_runtime.hardware_interfaces import ACTIONS as HARDWARE_ACTIONS
-        if isinstance(payload, dict) and type(payload.get('action')) is str and (payload['action'] in RUNTIME_UPDATE_ACTIONS | COMPONENT_UPDATE_ACTIONS | HARDWARE_ACTIONS or payload.get("action") in ("prepare_application_relational", "activate_application_relational", "recover_application_relational_start", "reactivate_application_relational", "enable_application_relational_boot", "recover_application_relational_preparation", "resume_application_relational_preparation") or payload["action"] in UPGRADE_ACTIONS):
+        if isinstance(payload, dict) and type(payload.get('action')) is str and (payload['action'] in managed_services.ACTIONS | RUNTIME_UPDATE_ACTIONS | COMPONENT_UPDATE_ACTIONS | HARDWARE_ACTIONS or payload.get("action") in ("prepare_application_relational", "activate_application_relational", "recover_application_relational_start", "reactivate_application_relational", "enable_application_relational_boot", "recover_application_relational_preparation", "resume_application_relational_preparation") or payload["action"] in UPGRADE_ACTIONS):
             if os.name != "posix" or not hasattr(socket, "SO_PEERCRED"):
                 raise ValueError("Local Core peer credentials required")
             import struct
@@ -1133,6 +1144,8 @@ def serve(
         os.chmod(socket_path, 0o660)
         server.listen(4)
         server.settimeout(5.0)
+        from components.system_runtime import managed_access
+        managed_access.start_watchdog()
         while True:
             try:
                 connection, _ = server.accept()

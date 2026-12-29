@@ -1,0 +1,38 @@
+[Unit]
+Description=3mm local publisher listener
+PartOf=3mm-core.service
+After=3mm-core.service
+ConditionPathExists=/etc/3mm/managed-services/device-routes/.bootstrap
+ConditionPathExists=/var/lib/3mm-managed-services/device-routes/provider.json
+
+[Service]
+Type=exec
+User=3mm-public
+Group=route3mm-edge
+WorkingDirectory=/opt/3mm/current
+RuntimeDirectory=3mm-destinations/device-routes
+RuntimeDirectoryMode=0750
+ExecStart=/opt/3mm/current/.venv/bin/python -EBs -m components.system_runtime.destination_listener device-routes
+SupplementaryGroups=3mm-public
+IPAddressAllow=127.0.0.1/32 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX AF_INET
+Restart=on-failure
+RestartSec=4
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+InaccessiblePaths=-/var/lib/3mm -/etc/3mm/3mm.env -/var/lib/3mm-managed-services/.journal
+TasksMax=48
+MemoryMax=128M
+LimitNOFILE=192
+LimitCORE=0

@@ -599,7 +599,7 @@ def _application_ui_description(db, module_id, binding, authorization, response)
 
 
 @contextmanager
-def _administration_read(db, module_id, binding, authorization, read):
+def _administration_read(db, module_id, binding, authorization, read, *, action=False):
     """Current native code trust, actor and route in one read-only snapshot.
 
     The application receives neither a service grant nor a reusable credential.
@@ -627,7 +627,7 @@ def _administration_read(db, module_id, binding, authorization, read):
             package = _active_package(current, installation)
             _, route = _ui_route(package, binding, principal, frozenset(), "administrator",
                                  db=current, installation=installation)
-            if read not in route.administration_reads:
+            if read not in (route.administration_actions if action else route.administration_reads):
                 raise HTTPException(403, "Administrator read is not declared by this route")
             yield current
     except (AuthorityManagementError, AuthorityReviewKeyError, _Unavailable, OSError, ValueError):

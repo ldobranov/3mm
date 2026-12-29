@@ -121,6 +121,12 @@ runtime_services=(
 always_on_services=(
   3mm-update-helper.service
 )
+publisher_units=(
+  3mm-managed-device-routes.service
+  3mm-route-observer.service
+  3mm-route-edge.service
+  3mm-route-listener.service
+)
 installed_units=(
   "${runtime_services[@]}"
   "${always_on_services[@]}"
@@ -128,6 +134,7 @@ installed_units=(
   3mm-session-worker@.service
   3mm-host-session-worker@.service
   3mm-public-web.service
+  "${publisher_units[@]}"
 )
 if [[ $install_profile == node ]]; then
   runtime_services=(3mm-agent.service 3mm-setup.service 3mm-setup-local.service 3mm-setup-ap.service 3mm-network-helper.service)
@@ -220,6 +227,14 @@ install_units() {
   local unit
   for unit in "${installed_units[@]}"; do
     if [[ ! -f $source_release/deployment/systemd/$unit ]]; then
+      if [[ $require_update_helper == 0 ]]; then
+        case "$unit" in
+          3mm-managed-device-routes.service|3mm-route-observer.service|3mm-route-edge.service|3mm-route-listener.service)
+            systemctl stop "$unit" >/dev/null 2>&1 || true
+            rm -f -- "/etc/systemd/system/$unit"
+            continue ;;
+        esac
+      fi
       if [[ ( $unit == 3mm-host-session-worker.socket || $unit == 3mm-host-session-worker@.service ) && $require_update_helper == 0 ]]; then
         systemctl disable --now 3mm-host-session-worker.socket >/dev/null 2>&1 || true
         systemctl stop '3mm-host-session-worker@*.service' >/dev/null 2>&1 || true
@@ -690,6 +705,20 @@ if [[ -e $release_dir ]]; then
 fi
 assert_release_path "$release_dir"
 
+# Do not adopt an operator unit, including a masked one, on install or upgrade.
+if [[ $install_profile == full ]]; then
+  for unit in "${publisher_units[@]}"; do
+    local_unit=/etc/systemd/system/$unit
+    if [[ -e $local_unit || -L $local_unit ]] || systemctl cat "$unit" >/dev/null 2>&1; then
+      if [[ -z $previous_release || -L $local_unit || ! -f $local_unit ]] ||
+         ! cmp -s -- "$local_unit" "$previous_release/deployment/systemd/$unit"; then
+        echo "Refusing to replace unmanaged publisher unit: $unit" >&2
+        exit 1
+      fi
+    fi
+  done
+fi
+
 if [[ $install_profile == node && -z $previous_release ]]; then
   # Never take ownership of units/state from an unrecognized installation.
   for unit in "${installed_units[@]}" 3mm-core.service 3mm-web.service 3mm-public-web.socket 3mm-public-web.service 3mm-update-helper.service; do
@@ -1003,6 +1032,8 @@ required_files=(
   backend/applications/management/access_api.py
   backend/applications/management/connector_api.py
   backend/applications/management/ui_admin_api.py
+  backend/applications/management/host_inventory.py
+  config_templates/host_inventory.json
   backend/applications/management/lifecycle.py
   backend/applications/management/consent.py
   backend/applications/management/lifecycle_consent.py
@@ -1051,6 +1082,20 @@ required_files=(
   deployment/portable_backup.py
   deployment/prepare_backup_storage.py
   deployment/prepare_host_sessions.py
+  deployment/prepare_publisher.py
+  deployment/systemd/3mm-managed-device-routes.service
+  deployment/systemd/3mm-route-observer.service
+  deployment/systemd/3mm-route-edge.service
+  deployment/systemd/3mm-route-listener.service
+  components/system_runtime/publisher_setup.py
+  components/system_runtime/publisher_peer.py
+  components/system_runtime/publisher_edge.py
+  components/system_runtime/route_publisher.py
+  components/system_runtime/destination_listener.py
+  components/system_runtime/destination_pool.py
+  components/system_runtime/destination_policy.py
+  components/system_runtime/destinations.py
+  components/system_runtime/domain_setup.py
   deployment/backup_compatibility.py
   deployment/restore_backup.py
   deployment/restore_application_extensions.py
@@ -1077,6 +1122,9 @@ required_files=(
   components/system_runtime/host_session_worker.py
   components/system_runtime/host_session_policy.py
   components/system_runtime/update_helper.py
+  components/system_runtime/managed_access.py
+  components/system_runtime/managed_security.py
+  components/system_runtime/managed_services.py
   components/system_runtime/platform_runtime_updates.py
   components/platform_runtime/__init__.py
   components/platform_runtime/__main__.py
@@ -1416,6 +1464,12 @@ PYTHONPATH="$release_dir" "$release_dir/.venv/bin/python" \
 # listening socket; existing explicit policy is validated and preserved.
 PYTHONPATH="$release_dir" "$release_dir/.venv/bin/python" \
   -m deployment.prepare_host_sessions
+if [[ -z $previous_release ]]; then
+  (
+    umask 022
+    PYTHONPATH="$release_dir" "$release_dir/.venv/bin/python" -m components.system_runtime.publisher_setup
+  )
+fi
 PYTHONPATH="$release_dir" "$release_dir/.venv/bin/python" \
   -m deployment.service_component host-session-worker bootstrap --source "$release_dir"
 fi

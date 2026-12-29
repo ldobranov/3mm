@@ -76,6 +76,9 @@ export async function createRouterWithDynamicRoutes() {
     { path: '/users', name: 'Users', component: () => import('../views/Users.vue'), meta: { requiresAuth: true, requiresRole: 'admin' } },
     { path: '/extensions', name: 'Extensions', component: () => import('../views/Extensions.vue'), meta: { requiresAuth: true, requiresRole: 'admin', menuLabel: { en: 'Extensions' }, menuLabelKey: 'extensions.title' } },
     { path: '/extensions/package-review', name: 'PackageProposalReview', component: () => import('../views/PackageProposalReview.vue'), meta: { requiresAuth: true, requiresRole: 'admin' } },
+    { path: '/extensions/service-credential', name: 'ServiceCredential', component: () => import('../views/ServiceCredential.vue'), meta: { requiresAuth: true, requiresRole: 'admin', uiShell: 'auth' } },
+    { path: '/extensions/publisher-setup', name: 'PublisherSetup', component: () => import('../views/PublisherSetup.vue'), meta: { requiresAuth: true, requiresRole: 'admin', uiShell: 'auth' } },
+    { path: '/extensions/domain-setup', name: 'DomainSetup', component: () => import('../views/DomainSetup.vue'), meta: { requiresAuth: true, requiresRole: 'admin', uiShell: 'auth' } },
     {
       path: '/system/updates',
       name: 'SystemUpdates',

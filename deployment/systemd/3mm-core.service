@@ -1,6 +1,7 @@
 [Unit]
 Description=3mm Core API
 After=network.target
+Wants=3mm-managed-device-routes.service 3mm-route-observer.service 3mm-route-edge.service 3mm-route-listener.service
 Conflicts=3mm-setup.service
 
 [Service]

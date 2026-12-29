@@ -33,6 +33,12 @@ PUBLIC_WEB_MESSAGE_BYTES = 1024 * 1024
 
 def _public_request(value):
     fields = {"version", "request_id", "method", "path", "query", "headers"}
+    if isinstance(value, dict) and 'target' in value:
+        fields.add('target')
+        target = value['target']
+        if (type(target) is not list or len(target) != 2 or type(target[0]) is not str
+                or type(target[1]) is not int or target[1] <= 0):
+            raise ValueError('Invalid public target')
     if isinstance(value, dict) and value.get('method') == 'POST':
         fields.add('form')
     if isinstance(value, dict) and 'guest' in value:
@@ -72,6 +78,8 @@ def begin_public_http(db, settings, request, *, core_generation, runtime_generat
     incoming = _public_request(request)
     resolved = resolve_public_route(db, incoming['method'], incoming['path'])
     route, _ = resolved
+    if 'target' in request and request['target'] != [route.module_id, route.package_id]:
+        raise ApplicationPublicWebError('Public target changed', status_code=404)
     reviewed = route.route.form_operation_id is not None
     if reviewed:
         with public_form_authority(db, route.installation_id) as pin:
@@ -108,6 +116,9 @@ def _prepare_dispatch(db, settings, request, incoming, core_generation, runtime_
         binding, installation, package, http = prepare_public_http(db, settings, **incoming, _resolved=resolved)
         payload = http.model_dump(mode='json')
         operation_id = binding.route.handler_operation_id
+    if 'target' in request and (request['target'] != [binding.module_id, binding.package_id]
+                                or installation.authority_mode == 'compatibility'):
+        raise ApplicationPublicWebError('Public target changed', status_code=404)
     if reviewed and (installation.id != installation_id or package.sha256 != pin.sha256):
         raise ValueError('Public form route changed during admission')
     guest_result = None

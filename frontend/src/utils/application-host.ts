@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { applicationDiagnosticOperation, inheritBrowserFailure, recordBrowserFailure, serverTrace, type BrowserFailureDetail } from './diagnostic-client'
-import { defineComponent, h, onBeforeUnmount, provide, watch, type Component } from 'vue'
+import { defineComponent, h, onBeforeUnmount, provide, reactive, watch, type Component } from 'vue'
+import { credentialLink } from './service-credential'
 import { i18n } from './i18n'
 import { getBackendUrl } from './runtime-config'
 import { getToken } from './auth'
@@ -62,6 +63,8 @@ export function createApplicationHost(pkg: CompiledUiPackage, entrypoint: Compil
   let disposed = false
   let backend: string | undefined
   const pending = new Set<AbortController>()
+  const credentials = reactive(new Map<string, 'ready' | 'pending' | 'disabled'>())
+  const setup = reactive({ domains: false, publisher: false })
   const live = () => { if (disposed) throw new ApplicationHostError('disposed') }
   const presentationSubscriptions = new Set<() => void>()
   const presentationInfo = () => { live(); return Object.freeze({ locale: i18n.getCurrentLanguage() }) }
@@ -139,12 +142,16 @@ export function createApplicationHost(pkg: CompiledUiPackage, entrypoint: Compil
     }
     const ids = new Set<string>()
     const reads = value.features.administration_reads ?? []
-    if (!Array.isArray(reads) || reads.length > 7 || new Set(reads).size !== reads.length
-        || reads.some(read => !['devices.list', 'devices.detail', 'modules.list', 'capabilities.list', 'capabilities.state', 'commands.get', 'resources.inspect'].includes(read))
+    if (!Array.isArray(reads) || reads.length > 10 || new Set(reads).size !== reads.length
+        || reads.some(read => !['devices.list', 'devices.detail', 'modules.list', 'capabilities.list', 'capabilities.state', 'commands.get', 'resources.inspect', 'host.inventory', 'host.security', 'host.provider'].includes(read))
         || (reads.length > 0 && binding.audience !== 'administrator')) rejectHost('unavailable', { ...detail, stage: 'host.features', cause: 'host_features_invalid', last_passed_stage: 'host.response' })
     const actions = value.features.administration_actions ?? []
-    if (!Array.isArray(actions) || actions.length > 3 || new Set(actions).size !== actions.length
-        || actions.some(action => !['modules.install', 'modules.disable', 'capabilities.invoke'].includes(action))
+    if (!Array.isArray(actions) || actions.length > 23 || new Set(actions).size !== actions.length
+        || actions.some(action => !['modules.install', 'modules.disable', 'capabilities.invoke', 'host.install',
+          'host.start', 'host.stop', 'host.restart', 'host.configure', 'host.tls_issue', 'host.tls_renew',
+          'host.token_activate', 'host.token_revoke', 'host.tunnel_connect', 'host.tunnel_create',
+          'host.dns_change', 'host.route_change', 'host.route_create', 'host.route_publish', 'host.destination_add',
+          'host.destination_define', 'host.destination_policy', 'host.destination_retire', 'host.access_change'].includes(action))
         || (actions.length > 0 && binding.audience !== 'administrator')) rejectHost('unavailable', { ...detail, stage: 'host.features', cause: 'host_features_invalid', last_passed_stage: 'host.response' })
     if (!Array.isArray(value.operations) || value.operations.length > 256) {
       rejectHost('unavailable', { ...detail, stage: 'host.operations', cause: 'host_operations_invalid', last_passed_stage: 'host.features' })
@@ -192,6 +199,10 @@ export function createApplicationHost(pkg: CompiledUiPackage, entrypoint: Compil
         trace_id: responseTraces.get(result), response_observed: true }
       if (identity.base !== current.base) rejectHost('unavailable', detail)
       if (identity.token !== current.token) rejectHost('access_denied', detail)
+      setup.domains = binding.audience === 'administrator' && !!result.features.administration_reads?.includes('host.provider')
+        && !!result.features.administration_actions?.some(a => a === 'host.route_create' || a === 'host.route_publish')
+      setup.publisher = setup.domains && !!result.features.administration_actions?.includes('host.route_publish')
+        && !!result.features.administration_actions?.includes('host.destination_retire')
       return result
     })
     const flight = { ...identity, promise }
@@ -243,7 +254,13 @@ export function createApplicationHost(pkg: CompiledUiPackage, entrypoint: Compil
     presentation,
     getInfo,
     sessions: sessionHost.sessions,
-    administration: createApplicationAdministration({ request, getInfo, live, ui, copyPayload }),
+    administration: createApplicationAdministration({ request, getInfo, live, ui, copyPayload,
+      credentialSlot(service, state) {
+        if (disposed || binding.audience !== 'administrator') return
+        if (!state) credentials.delete(service)
+        else if (credentials.size < 32 || credentials.has(service)) credentials.set(service, state)
+      },
+    }),
     files: createApplicationFiles({ request, live, ui,
       async raw(path, content) {
         live()
@@ -300,7 +317,7 @@ export function createApplicationHost(pkg: CompiledUiPackage, entrypoint: Compil
       return value as ApplicationPayload
     },
   })
-  return { host, dispose() {
+  return { host, credentials, setup, dispose() {
     disposed = true
     for (const unsubscribe of presentationSubscriptions) unsubscribe()
     sessionHost.dispose()
@@ -313,12 +330,32 @@ export function withApplicationHost(pkg: CompiledUiPackage, entrypoint: Compiled
   return defineComponent({
     name: 'ApplicationUiHost', inheritAttrs: false,
     setup(_props, { attrs, slots }) {
-      const { host, dispose } = createApplicationHost(pkg, entrypoint)
+      const { host, credentials, setup, dispose } = createApplicationHost(pkg, entrypoint)
       provide(applicationHostKey, host)
       onBeforeUnmount(dispose)
       // Standard root prop and public host share the same Core source. Updating
       // the locale patches this instance; form drafts and errors are preserved.
-      return () => h(component, { ...attrs, locale: host.presentation.getInfo().locale }, slots)
+      return () => {
+        const app = h(component, { ...attrs, locale: host.presentation.getInfo().locale }, slots)
+        if (entrypoint.application_audience !== 'administrator') return app
+        // Keep the extension mounted, but never render a credential input in it.
+        return [setup.publisher ? h('div', { class: 'ui-v2' }, h('a', {
+          class: 'ui-button', href: '/extensions/publisher-setup?' + new URLSearchParams({
+            module: pkg.module_id, entry: entrypoint.entrypoint_id, source: pkg.source_sha256, build: pkg.built_ui_sha256 ?? '',
+          }),
+        }, i18n.t('managedServices.publisher.title'))) : null,
+        setup.domains ? h('div', { class: 'ui-v2' }, h('a', {
+          class: 'ui-button ui-button--primary', href: '/extensions/domain-setup',
+        }, i18n.t('managedServices.domain.title'))) : null,
+        credentials.size ? h('aside', { class: 'ui-v2 ui-stack' },
+          Array.from(credentials, ([service, state]) => h('p', { key: service }, [
+            h('strong', service + ' · '),
+            state === 'ready'
+              ? h('a', { class: 'ui-button ui-button--primary', href: credentialLink(pkg, entrypoint, service) },
+                i18n.t('managedServices.setupToken'))
+              : i18n.t(state === 'pending' ? 'managedServices.pendingToken' : 'managedServices.disabledToken'),
+          ]))) : null, app]
+      }
     },
   })
 }

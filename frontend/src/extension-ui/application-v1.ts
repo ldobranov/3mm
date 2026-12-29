@@ -7,7 +7,26 @@ export const APPLICATION_HOST_VERSION = 1 as const
 export type ApplicationAudience = 'public' | 'kiosk' | 'operator' | 'administrator'
 export type ApplicationJson = null | boolean | number | string | ApplicationJson[] | { [key: string]: ApplicationJson }
 export type ApplicationPayload = { [key: string]: ApplicationJson }
-export type ApplicationAdministrationRead = 'devices.list' | 'devices.detail' | 'modules.list' | 'capabilities.list' | 'capabilities.state' | 'commands.get' | 'resources.inspect'
+export type ApplicationAdministrationRead = 'devices.list' | 'devices.detail' | 'modules.list' | 'capabilities.list' | 'capabilities.state' | 'commands.get' | 'resources.inspect' | 'host.inventory' | 'host.security' | 'host.provider'
+export type HostTransport = 'tcp' | 'tcp6' | 'udp' | 'udp6'
+export interface ApplicationHostInventory {
+  readonly schema_version: 1
+  readonly observed_at: string
+  readonly revision: string
+  readonly services: readonly {
+    readonly id: string
+    readonly state: 'active' | 'inactive' | 'activating' | 'deactivating' | 'reloading' | 'failed' | 'not_found' | 'unknown'
+    readonly startup: 'enabled' | 'disabled' | 'static' | 'masked' | 'enabled-runtime' | 'masked-runtime' | null
+    readonly package_version: string | null
+    readonly ownership: 'unknown'
+  }[]
+  readonly listeners: readonly {
+    readonly transport: HostTransport
+    readonly port: number
+    readonly scope: 'loopback' | 'any' | 'interface'
+  }[]
+  readonly incomplete_tables: readonly HostTransport[]
+}
 export interface ApplicationResourceObservation {
   readonly scope: string; readonly required: boolean; readonly declared: boolean | null; readonly configured: boolean | null
   readonly access: 'not_evaluated' | 'required' | 'granted'
@@ -22,7 +41,79 @@ export interface ApplicationResourceDiscovery {
   readonly observed_at: string; readonly resources: readonly ApplicationResourceObservation[]
   readonly admission_required: true
 }
-export type ApplicationAdministrationAction = 'modules.install' | 'modules.disable' | 'capabilities.invoke'
+export type HostOperation = 'install' | 'start' | 'stop' | 'restart' | 'configure'
+  | 'tls_issue' | 'tls_renew' | 'token_activate' | 'token_revoke'
+  | 'tunnel_connect' | 'tunnel_create' | 'dns_change' | 'route_change' | 'route_create' | 'route_publish' | 'access_change'
+export interface HostProvider {
+  readonly target: string; readonly profile: string; readonly ready: boolean; readonly revision: string
+}
+export interface HostRoute {
+  readonly service: string; readonly target: string; readonly operation: 'route_change'
+  readonly hostname?: string
+  readonly label_key: string | null; readonly description_key: string | null
+  readonly profiles: readonly { readonly id: string; readonly label_key: string | null }[]
+}
+export interface HostRouteTemplate extends Omit<HostRoute, 'operation' | 'hostname'> {
+  readonly operation: 'route_create'; readonly suffix: string
+}
+export interface HostRoutePublisher extends Omit<HostRoute, 'operation' | 'hostname'> {
+  readonly operation: 'route_publish'
+  readonly domains: readonly { readonly domain: string; readonly apex: boolean; readonly subdomains: boolean }[]
+}
+export interface HostOrigin {
+  readonly origin: string; readonly kind: 'application' | 'local' | 'lan'; readonly destination: string | null
+}
+export type HostApplicationSource = Readonly<{ kind: 'application'; module: string; package: number; path: string }>
+export type HostDestinationSource = HostApplicationSource | Readonly<{ kind: 'local'; port: number }>
+  | Readonly<{ kind: 'lan'; ip: string; port: number }>
+export type HostNetworkTarget = Exclude<HostDestinationSource, HostApplicationSource>
+export interface HostPolicyEntry {
+  readonly source: HostNetworkTarget; readonly enabled: boolean; readonly destination: string | null
+}
+export interface HostPolicyPlan extends HostPolicyEntry {
+  readonly publisher: string; readonly request_id: string; readonly plan_id: string; readonly expires_at: number
+}
+export interface HostLifecycleEntry extends HostOrigin {
+  readonly destination: string; readonly state: 'available' | 'blocked' | 'retired'
+}
+export interface HostRetirementPlan extends HostLifecycleEntry {
+  readonly publisher: string; readonly request_id: string; readonly plan_id: string; readonly expires_at: number
+}
+export interface HostDestinationOptions {
+  readonly slot: string | null
+  readonly applications: readonly HostApplicationSource[]
+  readonly local_ports: readonly number[]
+  readonly lan_ports: readonly number[]
+  readonly lan_targets?: readonly Extract<HostNetworkTarget, {kind: 'lan'}>[]
+}
+export interface HostDestinationPlan extends HostOrigin {
+  readonly source?: HostDestinationSource
+  readonly publisher: string; readonly destination: string; readonly request_id: string
+  readonly plan_id: string; readonly expires_at: number
+}
+export interface HostRouteStatus extends HostProvider {
+  readonly observer_ready: boolean
+}
+export interface HostSecurity {
+  readonly dns_name: string | null; readonly public_tls: 'unknown'
+  readonly issuer_sha256: string | null; readonly certificate_sha256: string | null
+  readonly not_after: number | null; readonly token_active: boolean; readonly token_pending: boolean
+}
+export type ApplicationAdministrationAction = 'modules.install' | 'modules.disable' | 'capabilities.invoke' | 'host.destination_add' | 'host.destination_define' | 'host.destination_policy' | 'host.destination_retire' | `host.${HostOperation}`
+export interface HostPlan {
+  readonly template?: string; readonly hostname?: string
+  readonly target?: string; readonly source_revision?: string
+  readonly dns_name?: string | null
+  readonly service: string; readonly operation: HostOperation; readonly request_id: string
+  readonly version: string; readonly state: 'active' | 'inactive'
+  readonly previous: string | null; readonly profile: string; readonly config_sha256: string
+  readonly plan_id: string; readonly expires_at: number; readonly revision: string
+}
+export interface HostReceipt {
+  readonly request_id: string
+  readonly status: 'applied' | 'restored' | 'unconfirmed' | 'pending'
+  readonly deadline?: number
+}
 export interface ApplicationModulePackage {
   readonly module_id: string; readonly version: string; readonly sha256: string; readonly name: string
 }
@@ -71,6 +162,30 @@ export interface ApplicationDeviceDetail extends ApplicationDevice {
   }[]
 }
 export interface ApplicationAdministration {
+  readonly host: {
+    inventory(): Promise<ApplicationHostInventory>
+    provider(service: string, requestId: string): Promise<HostProvider>
+    routes(requestId: string): Promise<readonly HostRoute[]>
+    routeTemplates(requestId: string): Promise<readonly HostRouteTemplate[]>
+    routePublishers(requestId: string): Promise<readonly HostRoutePublisher[]>
+    destinationOrigins(publisher: string, requestId: string): Promise<readonly HostOrigin[]>
+    destinationOptions(publisher: string, requestId: string): Promise<HostDestinationOptions>
+    destinationPolicy(publisher: string, requestId: string): Promise<{readonly entries: readonly HostPolicyEntry[]}>
+    previewDestinationPolicy(publisher: string, source: HostNetworkTarget, enabled: boolean, requestId: string): Promise<HostPolicyPlan>
+    approveDestinationPolicy(plan: HostPolicyPlan): Promise<'applied' | null>
+    destinationLifecycle(publisher: string, requestId: string): Promise<{readonly entries: readonly HostLifecycleEntry[]}>
+    previewDestinationRetirement(publisher: string, destination: string, requestId: string): Promise<HostRetirementPlan>
+    approveDestinationRetirement(plan: HostRetirementPlan): Promise<'retired' | null>
+    previewNewDestination(publisher: string, slot: string, source: HostDestinationSource, destination: string, requestId: string): Promise<HostDestinationPlan>
+    previewDestination(publisher: string, origin: string, destination: string, requestId: string): Promise<HostDestinationPlan>
+    approveDestination(plan: HostDestinationPlan): Promise<'added' | null>
+    routeStatus(service: string, requestId: string): Promise<HostRouteStatus>
+    confirm(plan: HostPlan): Promise<HostReceipt | null>
+    security(service: string, requestId: string): Promise<HostSecurity>
+    preview(service: string, operation: HostOperation, requestId: string, profile?: string, template?: string, hostname?: string): Promise<HostPlan>
+    apply(plan: HostPlan): Promise<HostReceipt | null>
+    receipt(service: string, operation: HostOperation, requestId: string): Promise<HostReceipt>
+  }
   readonly resources: { inspect(scopes: readonly string[]): Promise<ApplicationResourceDiscovery> }
   readonly modules: {
     list(): Promise<readonly ApplicationModulePackage[]>

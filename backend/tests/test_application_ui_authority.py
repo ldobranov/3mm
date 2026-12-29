@@ -77,11 +77,46 @@ def ui_app(managed_installed, monkeypatch, request):
         for name in ('read', 'write', 'publish', 'transform'):
             definition['permissions'].append({'permission_id': 'files_' + name, 'label': {'en': name}, 'description': {'en': name + ' files'}})
         definition['routes'][1]['private_files'] = {'contract_version': 1, **{name + '_permission': 'files_' + name for name in ('read', 'write', 'publish', 'transform')}}
-    if getattr(request, 'param', None) in ('administration', 'administration_actions', 'administration_resources'):
+    if getattr(request, 'param', None) in ('administration', 'administration_actions', 'administration_resources', 'inventory'):
         definition['routes'][1].update(audience='administrator', required_permissions=[],
             administration_reads=['devices.list', 'devices.detail'])
     if getattr(request, 'param', None) == 'administration_resources':
         definition['routes'][1]['administration_reads'] = ['resources.inspect']
+    if getattr(request, 'param', None) == 'inventory':
+        definition['routes'][1]['administration_reads'] = ['host.inventory']
+    if getattr(request, 'param', None) in ('managed_service', 'managed_lifecycle'):
+        definition['routes'][1].update(audience='administrator', required_permissions=[],
+            administration_actions=['host.install', 'host.configure'])
+        if request.param == 'managed_lifecycle':
+            definition['routes'][1]['administration_actions'].extend(['host.start', 'host.stop', 'host.restart'])
+    if getattr(request, 'param', None) in ('managed_provider', 'route_creator', 'route_publisher', 'destination_admin',
+                                           'destination_define', 'destination_policy', 'destination_retire'):
+        definition['routes'][1].update(audience='administrator', required_permissions=[],
+            administration_reads=['host.provider'], administration_actions=['host.install', 'host.tunnel_connect', 'host.configure'])
+        if request.param == 'route_creator':
+            definition['routes'][1]['administration_actions'].append('host.route_create')
+        if request.param == 'route_publisher':
+            definition['routes'][1]['administration_actions'].append('host.route_publish')
+        if request.param in ('destination_admin', 'destination_define'):
+            definition['routes'][1]['administration_actions'].append('host.destination_add')
+        if request.param == 'destination_define':
+            definition['routes'][1]['administration_actions'].append('host.destination_define')
+        if request.param == 'destination_policy':
+            definition['routes'][1]['administration_actions'].append('host.destination_policy')
+        if request.param == 'destination_retire':
+            definition['routes'][1]['administration_actions'].append('host.destination_retire')
+    if getattr(request, 'param', None) == 'publisher_acceptance':
+        from backend.version import core_version
+        s.manager.core_version = core_version()
+        definition['routes'][1].update(audience='administrator', required_permissions=[],
+            administration_reads=['host.provider'], administration_actions=[
+                'host.route_change', 'host.route_publish', 'host.destination_add',
+                'host.destination_define', 'host.destination_policy', 'host.destination_retire'])
+    if getattr(request, 'param', None) == 'managed_security':
+        definition['routes'][1].update(audience='administrator', required_permissions=[],
+            administration_reads=['host.security'], administration_actions=[
+                'host.install', 'host.start', 'host.stop', 'host.restart', 'host.tls_issue',
+                'host.tls_renew', 'host.token_activate', 'host.token_revoke'])
     if getattr(request, 'param', None) == 'administration_actions':
         manifest['permissions'] = ['data.read', 'data.write', 'process.spawn']
         definition['command_bindings'] = []

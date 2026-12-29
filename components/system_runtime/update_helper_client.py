@@ -48,6 +48,102 @@ class UpdateHelperClient:
         validate_request(payload)
         return self._request(payload, expected_status='inspected')['runtime']
 
+    def managed_service(self, payload):
+        from components.system_runtime.managed_services import (
+            validate_request, NAME, HASH, _matches, LOCAL_DNS, SECURITY_OPS, EXTERNAL, DESTINATION_ACTIONS,
+        )
+        validate_request(payload)
+        value = self._request(payload, expected_status='observed').get('host')
+        if not isinstance(value, dict) or value.get('request_id') != payload['request_id']:
+            raise UpdateHelperError('Invalid host operation response')
+        if payload['action'] == 'host_publisher_preview':
+            if (value.keys() != {'request_id', 'plan_id', 'expires_at'} or not _matches(HASH, value['plan_id'])
+                    or type(value['expires_at']) is not int or not 0 < value['expires_at'] < 2**53):
+                raise UpdateHelperError('Invalid publisher plan')
+        elif payload['action'] == 'host_publisher_approve':
+            if value != dict(request_id=payload['request_id'], status='ready'):
+                raise UpdateHelperError('Unconfirmed publisher setup')
+        elif payload['action'] in DESTINATION_ACTIONS:
+            from components.system_runtime.destinations import valid_response
+            if not valid_response(payload, value):
+                raise UpdateHelperError('Invalid destination response')
+        elif payload['action'] in ('host_routes', 'host_route_templates', 'host_route_publishers') and payload['service'] is None:
+            from components.system_runtime.managed_services import valid_routes
+            if value.keys() != {'request_id', 'routes'} or not valid_routes(
+                    value['routes'], templates=payload['action'] == 'host_route_templates',
+                    publishers=payload['action'] == 'host_route_publishers'):
+                raise UpdateHelperError('Invalid route catalog')
+        elif payload['action'] in ('host_provider', 'host_routes'):
+            fields = {'request_id', 'target', 'profile', 'ready', 'revision'}
+            if payload['action'] == 'host_routes':
+                fields.add('observer_ready')
+                if type(value.get('observer_ready')) is not bool:
+                    raise UpdateHelperError('Invalid observer status')
+            if (value.keys() != fields
+                    or type(value['ready']) is not bool or not _matches(HASH, value['revision'])
+                    or not _matches(NAME, value['target']) or not _matches(NAME, value['profile'])):
+                raise UpdateHelperError('Invalid provider observation')
+        elif payload['action'] == 'host_prepare_credential':
+            if (value.keys() != {'request_id', 'challenge', 'public_key', 'expires_at', 'version'}
+                    or not _matches(HASH, value['challenge']) or not _matches(r'[0-9a-f]{844}', value['public_key'])
+                    or not _matches(r'[0-9][a-zA-Z0-9.+:~-]{0,63}', value['version'])
+                    or type(value['expires_at']) is not int or not 0 < value['expires_at'] < 2**53):
+                raise UpdateHelperError('Invalid credential challenge')
+        elif payload['action'] == 'host_stage_credential':
+            if value.keys() != {'request_id', 'status'} or value['status'] != 'staged':
+                raise UpdateHelperError('Unconfirmed credential staging')
+        elif payload['action'] == 'host_security':
+            if (type(value.get('web_staging', False)) is not bool
+                    or value.keys() - {'web_staging'} != {'request_id', 'dns_name', 'public_tls', 'issuer_sha256', 'certificate_sha256',
+                                 'not_after', 'token_active', 'token_pending'}
+                    or value['public_tls'] != 'unknown'
+                    or value['dns_name'] is not None and not _matches(LOCAL_DNS, value['dns_name'])
+                    or not all(type(value[k]) is bool for k in ('token_active', 'token_pending'))
+                    or not all(value[k] is None or _matches(HASH, value[k]) for k in ('issuer_sha256', 'certificate_sha256'))
+                    or (value['not_after'] is None) != (value['certificate_sha256'] is None)
+                    or value['not_after'] is not None and (type(value['not_after']) is not int
+                        or not 0 < value['not_after'] < 2**53 or not value['issuer_sha256'] or not value['dns_name'])):
+                raise UpdateHelperError('Invalid host security status')
+        elif payload['action'] == 'host_preview':
+            fields = {'request_id', 'plan_id', 'revision', 'expires_at', 'service', 'operation',
+                      'version', 'state', 'previous', 'profile', 'config_sha256'}
+            from components.system_runtime.managed_services import CREATION, valid_hostname, valid_domain
+            if payload['operation'] in CREATION or 'hostname' in value:
+                fields.update(('hostname', 'template'))
+                if (payload['operation'] not in CREATION + ('route_change',)
+                        or not valid_domain(value.get('hostname'))
+                        or payload['operation'] == 'route_create' and not valid_hostname(payload['service'], value['hostname'])
+                        or payload['operation'] == 'route_publish' and payload['hostname'] != value['hostname']
+                        or not _matches(NAME, value.get('template'))
+                        or payload['operation'] in CREATION and payload['template'] != value['template']):
+                    raise UpdateHelperError('Invalid route binding')
+            if payload['operation'] in EXTERNAL or 'target' in value:
+                fields.update(('target', 'source_revision'))
+                if (payload['operation'] not in EXTERNAL + ('configure',)
+                        or not _matches(NAME, value.get('target')) or not _matches(HASH, value.get('source_revision'))):
+                    raise UpdateHelperError('Invalid guarded plan')
+            if payload['operation'] in SECURITY_OPS:
+                fields.add('dns_name')
+                if (value.get('dns_name') is not None or payload['operation'].startswith('tls_')) and not _matches(
+                        LOCAL_DNS, value.get('dns_name')):
+                    raise UpdateHelperError('Invalid host plan name')
+            if (value.keys() != fields
+                    or value['service'] != payload['service'] or value['operation'] != payload['operation']
+                    or value['state'] not in ('active', 'inactive') or type(value['expires_at']) is not int
+                    or not _matches(r'[0-9][a-zA-Z0-9.+:~-]{0,63}', value['version'])
+                    or not _matches(NAME, value['profile'])
+                    or payload['profile'] is not None and value['profile'] != payload['profile']
+                    or value['previous'] is not None and not _matches(NAME, value['previous'])
+                    or not all(_matches(HASH, value[k]) for k in ('revision', 'plan_id', 'config_sha256'))):
+                raise UpdateHelperError('Invalid host plan')
+        elif value.get('status') == 'pending':
+            if (value.keys() != {'request_id', 'status', 'deadline'} or type(value['deadline']) is not int
+                    or not 0 < value['deadline'] < 2**53 or payload['operation'] not in EXTERNAL + ('configure',)):
+                raise UpdateHelperError('Invalid confirmation deadline')
+        elif value.keys() != {'request_id', 'status'} or value['status'] not in ('applied', 'restored', 'unconfirmed'):
+            raise UpdateHelperError('Invalid host receipt')
+        return value
+
     def component_status(self, component, target_id, user_id, receipt_id=None):
         from components.system_runtime.component_updates import validate_request
         payload = {'action': 'component_status', 'component': component, 'target_id': target_id,
