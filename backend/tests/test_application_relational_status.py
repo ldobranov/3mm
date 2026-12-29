@@ -1,5 +1,6 @@
 """Read-only authority status through actual sealed grants and signed host IPC."""
 
+import gc
 import json
 import os
 
@@ -34,6 +35,13 @@ from packages.application_sdk.relational_wire import sign_metadata
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="Real POSIX keys/Unix IPC")
 
 
+@pytest.fixture(scope="module", autouse=True)
+def collect_before_live_status_checks():
+    # A full-suite collection after the host replies can consume its 2 s
+    # freshness window. Drain earlier tests' cycles before starting a host.
+    gc.collect()
+
+
 @pytest.fixture(autouse=True)
 def status_settings(tmp_path, monkeypatch):
     settings = config.get_settings()
@@ -62,7 +70,9 @@ def blocked(state):
 
 def test_real_prepared_host_and_current_grants_report_effective(ready):
     status = ready.manager.inspect(1)
-    assert status["grant_effective"] is True
+    assert status["grant_effective"] is True, (
+        status.get("grant_state"), status.get("access_saved"), status.get("runtime_blockers")
+    )
     assert not status.get("runtime_blockers")
     assert status["grant_state"] == "active" and status["mode"] == "enforced"
 
