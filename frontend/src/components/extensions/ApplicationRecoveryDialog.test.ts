@@ -5,7 +5,7 @@ import ApplicationRecoveryDialog from './ApplicationRecoveryDialog.vue'
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('@/utils/dynamic-http', () => ({ default: http }))
-vi.mock('@/utils/i18n', () => ({ useI18n: () => ({ currentLanguage: ref('en') }) }))
+vi.mock('@/utils/i18n', () => ({ useI18n: () => ({ currentLanguage: ref('en'), t: (_key: string, fallback: string) => fallback }) }))
 const moduleId = 'org.example.pending'
 const initial = { module_id: moduleId, status: 'recovery_required', enabled: false,
   active_version: null, error: 'Application lifecycle outcome is unconfirmed; administrative recovery is required' }

@@ -32,7 +32,7 @@ def test_default_bundled_directory_resolves_the_current_repository():
     assert (seed.root / 'language-bg' / 'language-extension.json').is_file()
 
 
-def package(*, version='1.0.0', code='de', extra=None, values=None):
+def package(*, version='1.0.0', code='de', extra=None, values=None, extensions=None):
     module_id='org.example.language.'+code
     manifest={'manifest_version':2,'module_id':module_id,'name':'Example language','version':version,
         'runtimes':['ui'],'entrypoints':{'ui':'language-extension.json'},
@@ -40,6 +40,8 @@ def package(*, version='1.0.0', code='de', extra=None, values=None):
         'health_check':{'type':'json_file','path':'language-extension.json'}}
     definition={'language_extension_version':1,'module_id':module_id,'version':version,'code':code,
         'name':'Example language','native_name':'Example','locale':code,'frontend':values or {'test':{'greeting':version}},'backend':{}}
+    if extensions is not None:
+        definition['extensions'] = extensions
     stream=io.BytesIO()
     with zipfile.ZipFile(stream,'w') as archive:
         archive.writestr('manifest.json',json.dumps(manifest))
@@ -75,6 +77,49 @@ def upload(runtime,**changes):
 @pytest.mark.parametrize('extra,values', [('entry.py',None),('source/frontend/Entry.vue',None),(None,{'constructor':'x'}),(None,{'key':['not text']}),(None,{'key':'x'*16001})])
 def test_language_package_rejects_code_and_unbounded_or_unsafe_data(extra,values):
     with pytest.raises(ModulePackageError):validate_module_package(package(extra=extra,values=values))
+
+@pytest.mark.parametrize('bad', [
+    {'not a module': {'title':'x'}}, {'org.test.app': {'__proto__': 'x'}},
+    {'org.test.app': {'label': [1]}}, {'org.test.app': 'not a catalogue'},
+])
+def test_invalid_application_catalogue_is_rejected(bad):
+    with pytest.raises(ModulePackageError):
+        validate_module_package(package(extensions=bad))
+
+
+def test_language_discovery_does_not_cache_or_report_disabled_language(runtime, monkeypatch):
+    from backend.settings import api as settings
+    r = runtime
+    r.client.app.include_router(settings.router)
+    monkeypatch.setattr(settings.i18n_manager, 'current_language', 'de')
+    digest = upload(r)
+    for action, expected in [('enable', 'de'), ('disable', 'en')]:
+        assert r.client.post(f'{BASE}/packages/{digest}/{action}', headers=r.headers(r.admin)).status_code == 200
+        current = r.client.get('/language/current')
+        available = r.client.get('/language/available')
+        assert current.headers['cache-control'] == available.headers['cache-control'] == 'no-store'
+        assert current.json()['language'] == expected
+        assert ('de' in available.json()['languages']) == (action == 'enable')
+
+
+def test_scoped_text_follows_only_the_active_package(runtime):
+    r = runtime
+    texts = {'org.example.one': {'page': {'title': 'Eins'}}, 'org.example.two': {'title':'Zwei'}}
+    digest = upload(r, extensions=texts)
+    def read():
+        return r.client.get('/api/translations/de').json()['extensions']
+    assert read() == {}
+    def enable(sha):
+        assert r.client.post(f'{BASE}/packages/{sha}/enable', headers=r.headers(r.admin)).status_code == 200
+    enable(digest)
+    assert read() == texts
+    enable(upload(r, version='1.0.1'))
+    assert read() == {}
+    enable(digest)
+    assert read() == texts
+    assert r.client.post(f'{BASE}/packages/{digest}/disable', headers=r.headers(r.admin)).status_code == 200
+    assert read() == {}
+
 
 def test_stage_enable_replace_disable_and_rollback_are_data_only(runtime):
     r=runtime;c=r.client;headers=r.headers(r.admin)
@@ -128,9 +173,11 @@ def test_bundled_language_is_generic_and_never_resurrects_after_disable_or_delet
     def sessions():yield r.db
     seed=BundledLanguagePackages(sessions,r.config,r.tmp/'bundles')
     seed.seed()
-    assert available_languages(r.db)==['de','en']
+    assert available_languages(r.db)==['en']
     digest=r.db.scalar(select(ModulePackage.sha256))
     headers=r.headers(r.admin)
+    assert r.client.post(f'{BASE}/packages/{digest}/enable',headers=headers).status_code==200
+    assert available_languages(r.db)==['de','en']
     assert r.client.post(f'{BASE}/packages/{digest}/disable',headers=headers).status_code==200
     seed.seed();assert available_languages(r.db)==['en']
     assert r.client.delete(f'{BASE}/packages/{digest}',headers=headers).status_code==200
@@ -146,6 +193,8 @@ def test_new_bundled_language_version_is_staged_without_replacing_the_selected_p
     stage_bundle(package())
     seed=BundledLanguagePackages(sessions,r.config,r.tmp/'bundles')
     seed.seed()
+    digest=r.db.scalar(select(ModulePackage.sha256))
+    assert r.client.post(f'{BASE}/packages/{digest}/enable',headers=r.headers(r.admin)).status_code==200
     selected=r.db.scalar(select(LanguageExtensionInstallation).where(LanguageExtensionInstallation.code=='de'))
     previous=selected.module_package_id
 

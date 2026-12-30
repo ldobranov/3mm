@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Header
+from fastapi import APIRouter, Depends, HTTPException, Request, Header, Response
 from sqlalchemy.orm import Session
 from backend.db.menu import Menu
 # Define MenuCreateSchema inline to avoid import conflicts
@@ -42,7 +42,8 @@ from backend.storage.sessions import get_db
 from backend.settings.crud import create_crud_routes
 from backend.accounts.tokens import decode_token
 from backend.accounts.dependencies import require_user, try_get_claims
-from backend.localization.service import set_language, get_current_language, i18n_manager
+from backend.localization.service import set_language, i18n_manager
+from backend.localization.packages import available_languages
 from pydantic import BaseModel, field_validator, ConfigDict
 import json
 import time
@@ -71,7 +72,7 @@ def admin_required(claims: dict = Depends(require_user), db: Session = Depends(g
 # Schema definitions
 class MenuUpdate(BaseModel):
     id: int
-    name: dict  # {"en": "Dashboard", "bg": "Табло"}
+    name: dict  # English base plus optional translations keyed by language.
     items: list | None = []
     is_active: bool = False
 
@@ -79,10 +80,10 @@ class MenuUpdate(BaseModel):
         "from_attributes": True
     }
 
-    def get_localized_name(self, language: str = "bg") -> str:
+    def get_localized_name(self, language: str = "en") -> str:
         """Get the menu name in the specified language, with fallback"""
         if isinstance(self.name, dict):
-            return self.name.get(language, self.name.get("bg", self.name.get("en", "")))
+            return self.name.get(language) or self.name.get(language.split("-")[0]) or self.name.get("en", "")
         return str(self.name) if self.name else ""
 
 class SettingsUpdateSchema(BaseModel):
@@ -482,13 +483,15 @@ def get_setting_variations(key: str, db: Session = Depends(get_db)):
 # Language management routes
 
 @router.get("/language/current")
-def get_current_language():
-    """Get the current language"""
-    return {"language": get_current_language()}
+def get_current_language(response: Response, db: Session = Depends(get_db)):
+    """Report only an effective, still available server language."""
+    response.headers["Cache-Control"] = "no-store"
+    code = i18n_manager.get_current_language()
+    return {"language": code if code in available_languages(db) else "en"}
 
 @router.get("/language/available")
-def get_available_languages(db: Session = Depends(get_db)):
-    from backend.localization.packages import available_languages
+def get_available_languages(response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
     return {"languages": available_languages(db)}
 
 @router.post("/language/set")

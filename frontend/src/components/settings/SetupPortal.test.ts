@@ -5,12 +5,12 @@ import { describe, expect, it } from 'vitest'
 import { product } from '@/utils/product'
 
 const html = readFileSync(resolve(process.cwd(), '../components/setup/static/setup.html'), 'utf8')
-const script = html.split('<script>')[1].split('</script>')[0]
+const script = (extraLabels = {}) => html.split('<script>')[1].split('</script>')[0]
   .replace('__READ_ONLY__', 'false')
-  .replace('__PRODUCT_LABELS__', () => JSON.stringify(product.setup.labels))
+  .replace('__PRODUCT_LABELS__', () => JSON.stringify({ ...product.setup.labels, ...extraLabels }))
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0)) }
 
-async function portal(options: { handoffOnly?: boolean; recovery?: boolean; wifi?: boolean; fail?: boolean; inactive?: boolean; language?: string; saved?: Record<string, string> } = {}) {
+async function portal(options: { extraLabels?: Record<string, Record<string, string>>; handoffOnly?: boolean; recovery?: boolean; wifi?: boolean; fail?: boolean; inactive?: boolean; language?: string; saved?: Record<string, string> } = {}) {
   const dom = new JSDOM(html, { url: 'http://device.local:8895/setup', runScripts: 'outside-only' })
   if (options.language) Object.defineProperty(dom.window.navigator, 'language', { value: options.language })
   const requests: Array<{ path: string; init: RequestInit }> = []
@@ -26,7 +26,7 @@ async function portal(options: { handoffOnly?: boolean; recovery?: boolean; wifi
     }
     return { ok: true, json: async () => responses[path] } as Response
   }
-  dom.window.eval(script.replace('__HANDOFF_ONLY__', String(!!options.handoffOnly)))
+  dom.window.eval(script(options.extraLabels).replace('__HANDOFF_ONLY__', String(!!options.handoffOnly)))
   await settle()
   const form = dom.window.document.querySelector<HTMLFormElement>('#setup-form')!
   const field = (name: string) => form.elements.namedItem(name) as HTMLInputElement
@@ -71,10 +71,26 @@ describe('Setup portal', () => {
     page.dom.window.close()
   })
 
-  it('opens the form directly in Bulgarian', async () => {
+  it('can use an explicitly provisioned offline dictionary without calling Core', async () => {
+    const pack = (await import('../../../../modules/language-bg/language-extension.json')).default
+    const page = await portal({ extraLabels: { [pack.code]: pack.frontend.setupPortal } })
+    try {
+      const { document, Event } = page.dom.window
+      const language = document.querySelector<HTMLSelectElement>('#language')!
+      expect(language.hidden).toBe(false)
+      const count = page.requests.length
+      language.value = pack.code
+      language.dispatchEvent(new Event('change'))
+      expect(document.querySelector('h1')!.textContent).toBe(pack.frontend.setupPortal.title)
+      expect(page.requests).toHaveLength(count)
+    } finally { page.dom.window.close() }
+  })
+
+  it('keeps offline Setup in English without a provisioned translation', async () => {
     const page = await portal({ language: 'bg-BG' })
     expect(page.form.hidden).toBe(false)
-    expect(page.dom.window.document.querySelector('h1')!.textContent).toBe('Настройка на това 3mm устройство')
+    expect(page.dom.window.document.querySelector('h1')!.textContent).toBe(product.setup.labels.en.title)
+    expect(page.dom.window.document.querySelector<HTMLSelectElement>('#language')!.hidden).toBe(true)
     page.dom.window.close()
   })
 

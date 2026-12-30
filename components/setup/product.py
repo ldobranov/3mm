@@ -15,9 +15,6 @@ FALLBACK = {
         "en": {"title": "Set up this device", "wifi": "Manage a Wi-Fi connection",
                "networkHelp": "Keeping the connection leaves it under operating-system control.",
                "success": "Setup saved. Reopen the application at the current device address."},
-        "bg": {"title": "Настройка на устройството", "wifi": "Управление на Wi-Fi връзка",
-               "networkHelp": "Запазената връзка остава под управлението на операционната система.",
-               "success": "Настройката е запазена. Отвори приложението на текущия адрес на устройството."},
     }},
 }
 
@@ -51,6 +48,11 @@ def load_product_metadata(path=None):
         if type(raw["schema_version"]) is not int or raw["schema_version"] != 1:
             raise ValueError("Unsupported product metadata")
         setup = raw["setup"]
+        # Setup runs before Core. Only pre-provisioned text is available here.
+        labels = setup["labels"]
+        if (not isinstance(labels, dict) or not isinstance(labels.get("en"), dict)
+                or not {"title", "wifi", "networkHelp", "success"} <= labels["en"].keys()):
+            raise ValueError("Missing English setup labels")
         return {"schema_version": 1, "name": _text(raw["name"], 128),
                 "display_name": _text(raw["display_name"], 256),
                 "welcome_message": _text(raw["welcome_message"]),
@@ -59,9 +61,12 @@ def load_product_metadata(path=None):
                 "favicon_url": _asset(raw["favicon_url"]),
                 "setup": {"page_title": _text(setup["page_title"], 256),
                           "header": _text(setup["header"], 256), "labels": {
-                              locale: {key: _text(setup["labels"][locale][key])
-                                       for key in ("title", "wifi", "networkHelp", "success")}
-                              for locale in ("en", "bg")}}}
+                              locale: {key: _text(value) for key, value in row.items()
+                                       if re.fullmatch(r"[a-z][A-Za-z0-9]{0,63}", key)
+                                       and key not in {"constructor", "prototype"}}
+                              for locale, row in labels.items()
+                              if re.fullmatch(r"[a-z]{2,3}(?:-[A-Z]{2})?", locale)
+                              and isinstance(row, dict)}}}
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return deepcopy(FALLBACK)
 

@@ -35,7 +35,7 @@ function update(value: unknown) {
   if (added.some(id => !props.options.some(option => option.id === id && !option.disabled))) return
   if (props.multiple) emit('update:modelValue', ids)
   else {
-    emit('update:modelValue', added.at(-1) ?? ids[0] ?? null)
+    emit('update:modelValue', added[added.length - 1] ?? ids[0] ?? null)
     open.value = false
   }
 }

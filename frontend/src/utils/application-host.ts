@@ -67,14 +67,24 @@ export function createApplicationHost(pkg: CompiledUiPackage, entrypoint: Compil
   const setup = reactive({ domains: false, publisher: false })
   const live = () => { if (disposed) throw new ApplicationHostError('disposed') }
   const presentationSubscriptions = new Set<() => void>()
-  const presentationInfo = () => { live(); return Object.freeze({ locale: i18n.getCurrentLanguage() }) }
+  const presentationInfo = () => {
+    live()
+    return Object.freeze({ locale: i18n.getCurrentLanguage(), availableLanguages: Object.freeze(i18n.getAvailableLanguages()) })
+  }
   const presentation = Object.freeze({
     version: 1 as const,
     getInfo: presentationInfo,
+    translate(key: string, english: string) {
+      live()
+      if (typeof english !== 'string' || !english.trim() || typeof key !== 'string' || !key || key.length > 2048) {
+        throw new ApplicationHostError('invalid_request')
+      }
+      return i18n.applicationText(binding.module, key, english)
+    },
     subscribe(listener: (info: ReturnType<typeof presentationInfo>) => void) {
       live()
       if (typeof listener !== 'function') throw new ApplicationHostError('invalid_request')
-      const stop = watch(() => i18n.getCurrentLanguage(), () => listener(presentationInfo()), { flush: 'sync' })
+      const stop = watch([() => i18n.getCurrentLanguage(), () => i18n.getVersion()], () => listener(presentationInfo()))
       const unsubscribe = () => { stop(); presentationSubscriptions.delete(unsubscribe) }
       presentationSubscriptions.add(unsubscribe)
       return unsubscribe

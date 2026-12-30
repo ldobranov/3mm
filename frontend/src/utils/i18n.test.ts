@@ -1,8 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 const api = vi.hoisted(() => ({ available: vi.fn(), translations: vi.fn(), save: vi.fn() }))
-vi.mock('@/utils/language-api', () => ({ readAvailableLanguages: api.available, readFrontendTranslations: api.translations, saveCurrentUserLanguage: api.save }))
+vi.mock('@/utils/language-api', () => ({ readAvailableLanguages: api.available,
+  readLanguageCatalog: async (code: string) => ({ frontend: await api.translations(code), extensions: {} }),
+  saveCurrentUserLanguage: api.save }))
 beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); localStorage.clear(); api.available.mockResolvedValue(['en','de']); api.translations.mockResolvedValue({ custom: { title: 'First package' } }); api.save.mockResolvedValue(undefined) })
 describe('current language extension data', () => {
+  it('re-reads active languages on another tab’s signal, never accepting its payload as data', async () => {
+    const { i18n, watchLanguagePackages } = await import('./i18n')
+    await i18n.refreshLanguages(true)
+    const stop = watchLanguagePackages()
+    try {
+      const key = localStorage.key(0)!
+      api.available.mockResolvedValue(['en'])
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: 'fr' }))
+      await vi.waitFor(() => expect(i18n.getAvailableLanguages()).toEqual(['en']))
+      expect(api.save).not.toHaveBeenCalled()
+    } finally { stop() }
+  })
   it('discovers generic installed languages without importing a bundled locale', async () => {
     const { i18n, initializeI18n } = await import('./i18n')
     localStorage.setItem('preferredLanguage','de')

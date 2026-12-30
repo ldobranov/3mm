@@ -5,7 +5,8 @@ const locale = vi.hoisted(() => ({ value: 'en' }))
 vi.mock('@/utils/dynamic-http', () => ({ default: http }))
 vi.mock('@/utils/i18n', async () => {
   const { ref } = await import('vue')
-  return { useI18n: () => ({ currentLanguage: ref(locale.value), t: (_: string, fallback: string) => fallback }) }
+  const { movedLanguageLabel } = await import('@/test-utils/language-messages')
+  return { useI18n: () => ({ currentLanguage: ref(locale.value), t: (key: string, fallback: string) => movedLanguageLabel(key, fallback, locale.value) }) }
 })
 import Dialog from './ApplicationCommandResourcesDialog.vue'
 import { base, moduleId, sha, first, second, configuration, authority, discovery, preview, status, candidate } from './command-resources.fixtures'

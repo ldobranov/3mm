@@ -73,7 +73,8 @@ def translations(db, code):
         try:
             definition = validated_language(package)
             if definition.code == code:
-                return {"language_code":code,"frontend":definition.frontend,"backend":definition.backend,"extensions":{}}
+                return {"language_code":code,"frontend":definition.frontend,"backend":definition.backend,
+                        "extensions":definition.extensions}
         except HTTPException:
             pass
     return {"language_code":code,"frontend":{},"backend":{},"extensions":{}}
@@ -170,14 +171,9 @@ class BundledLanguagePackages:
                     size_bytes=validated.size_bytes,file_path=str(path),registrations=[])
                 db.add(package)
                 db.flush()
-                row = db.scalar(select(LanguageExtensionInstallation).where(LanguageExtensionInstallation.code == definition.code))
-                previous_seed = db.scalar(select(Settings.id).where(
-                    Settings.key.startswith("bundled_language_package:" + definition.module_id + ":"),
-                    Settings.user_id.is_(None)).limit(1))
+                # Bundling makes the data available for explicit installation;
+                # it must not select a language for the administrator.
                 db.add(Settings(key=marker_key,value=validated.sha256))
-                if previous_seed is None and row is None:
-                    set_enabled(db,package,True)
-                else:
-                    db.commit()
+                db.commit()
             finally:
                 databases.close()

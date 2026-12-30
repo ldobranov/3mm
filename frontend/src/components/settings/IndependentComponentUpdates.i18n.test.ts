@@ -6,7 +6,7 @@ vi.mock('@/utils/dynamic-http',()=>({default:{get:async(path:string)=>({data:pat
   {component:'agent',target_id:'local',current_build_id:'a'.repeat(64),previous_build_id:null,ready:true,recovery_required:false,candidate:null,operation:null}}),post:vi.fn()}}))
 vi.mock('@/utils/language-api',async()=>{
   const pack=(await import('../../../../modules/language-bg/language-extension.json')).default
-  return {readFrontendTranslations:async()=>pack.frontend,readAvailableLanguages:async()=>['en','bg'],saveCurrentUserLanguage:vi.fn()}
+  return {readLanguageCatalog:async()=>({frontend:pack.frontend,extensions:{}}),readAvailableLanguages:async()=>['en','bg'],saveCurrentUserLanguage:vi.fn()}
 })
 import { i18n } from '@/utils/i18n'
 import Local from './IndependentComponentUpdates.vue'

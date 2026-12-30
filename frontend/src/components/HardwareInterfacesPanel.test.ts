@@ -2,6 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import HardwareInterfacesPanel from './HardwareInterfacesPanel.vue'
 import { i18n } from '@/utils/i18n'
+import * as languageApi from '@/utils/language-api'
 import english from '@/locales/en.json'
 import bulgarian from '../../../modules/language-bg/language-extension.json'
 
@@ -80,9 +81,7 @@ describe('reviewed I²C and separate restart', () => {
     expect(Object.keys(bulgarian.frontend.hardwareInterfaces).sort()).toEqual(Object.keys(english.hardwareInterfaces).sort())
     inspect.mockResolvedValue(pending())
     const wrapper = panel(); await flushPromises()
-    i18n.addTranslations('bg', bulgarian.frontend)
-    // Existing i18n loading reads language packs; avoid a network fixture here.
-    const loader = vi.spyOn(i18n, 'loadTranslations').mockResolvedValue(undefined)
+    const loader = vi.spyOn(languageApi, 'readLanguageCatalog').mockResolvedValue({ frontend: bulgarian.frontend, extensions: {} })
     await i18n.setLanguage('bg', false); await flushPromises()
     expect(wrapper.text()).toContain('Конфигурирано — изисква рестарт')
     expect(mutate).not.toHaveBeenCalled()

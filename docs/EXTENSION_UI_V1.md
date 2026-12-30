@@ -96,8 +96,10 @@ const unsubscribe = presentation.subscribe(info => { locale.value = info.locale 
 onBeforeUnmount(unsubscribe)
 ```
 
-`presentation.version === 1`; `getInfo()` връща frozen `{ locale: string }`.
-`subscribe` известява за бъдещи промени, а initial value се чете с `getInfo()`.
+`presentation.version === 1`; `getInfo()` връща замразен обект
+`{ locale: string, availableLanguages: readonly string[] }`.
+`subscribe` известява за промени в езика, списъка и активния речник.
+Началното състояние се чете с `getInfo()`.
 Unsubscribe е идемпотентен; Core прекратява останалите subscriptions при unmount
 и задържан host отказва четене/нов subscription с `disposed`. Няма setter,
 localStorage, HTTP client, token, Core store или отделен theme source в този API.
@@ -151,15 +153,58 @@ Create/rename/delete/activate/save използват същите същест�
 Текущата инициализация на Core изчаква потребителските настройки преди route mount;
 при недостъпни настройки остава използваемият вече инициализиран fallback.
 
-Application текстовете остават собственост на приложението: задължителен пълен
-`locales/en.json`, допълнителни каталози по избор. Нормализирайте `_` до `-` и
-регистъра, после търсете точния locale, базовия език и EN **за всеки ключ**.
-Липсващ EN ключ е authoring error. Каталогът не инсталира глобален Core language
-package; сменяйте само видимите текстове, без автоматични fetch/submit операции.
-Това е правило за авторите на приложения, не нова проверка на ZIP каталозите.
+### CAP22
 
-Този договор е реализиран локално; Raspberry deployment и потребителска проба
-на приложенията след обновяване остават отделни действия.
+**Интерфейс.** Приложението поддържа пълен английски речник (например
+`locales/en.json`) и стабилни ключове. Използвайте
+`presentation.translate('editor.name', english.editor.name)` при рендериране
+или в `computed`. Английският текст е задължителен. Не съхранявайте еднократно
+резултата при mount. Core не превежда автоматично буквални низове в шаблоните.
+
+Към съществуващия `language-extension.json` в manifest v2 може да се добави
+този фрагмент (примерен немски пакет):
+
+```json
+{
+  "extensions": {
+    "org.example.catalog": { "editor": { "name": "Name des Eintrags" } }
+  }
+}
+```
+
+Пълният идентификатор е един ключ, а под него има вложени обекти и текст.
+Пакетът е само публични данни, без тайни, код или HTML за изпълнение.
+Извеждайте резултата като текст. `frontend` и `backend` са речниците на Core.
+Host избира идентификатора на приложението, а не извикващият код. При
+активен регионален пакет първо се търси точният език, после активният базов
+език и накрая EN. Стар пакет без `extensions` е валиден. При обновяване на
+речник публикувайте нова версия и я включете от Extensions; не е нужен нов
+пакет на приложение, което вече използва съответните ключове.
+
+**Въведени данни.** Те са отделни от интерфейсните преводи. Пример за
+компонент с `<script setup lang="ts">`:
+
+```vue
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useApplicationHost } from '@platform/application-ui/v1'
+import { UiLocalizedField, localizedText, type LocalizedText } from '@platform/ui/v1'
+const { presentation } = useApplicationHost()
+const name = ref<LocalizedText>({ en: '', translations: {} })
+</script>
+<template>
+  <UiLocalizedField id="name" v-model="name"
+    :label="presentation.translate('editor.name', 'Name')"
+    :languages="presentation.getInfo().availableLanguages" />
+  <p>{{ localizedText(name, presentation.getInfo().locale) }}</p>
+</template>
+```
+
+EN е първи и задължителен по подразбиране. Другите полета са незадължителни.
+Записвайте целия обект, включително временно скритите преводи. Приложението
+валидира и пази данните; полето не записва, не изпраща и не променя права.
+При смяна от Extensions другите раздели на същия адрес получават сигнал и
+проверяват списъка отново. На друг компютър презаредете страницата.
 
 ### Connector настройване от Extensions (2026-10-27)
 

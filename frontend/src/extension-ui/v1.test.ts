@@ -17,7 +17,7 @@ afterEach(() => vi.restoreAllMocks())
 
 describe('public extension UI v1', () => {
   it('exports only versioned presentation primitives, not Core services', () => {
-    expect(Object.keys(publicUi).sort()).toEqual(['UI_CONTRACT_VERSION', 'UiButton', 'UiCollectionEditor', 'UiDialog', 'UiEditorForm', 'UiField', 'UiForm', 'UiRecordPicker', 'UiState', 'UiSurface', 'UiTable'])
+    expect(Object.keys(publicUi).sort()).toEqual(['UI_CONTRACT_VERSION', 'UiButton', 'UiCollectionEditor', 'UiDialog', 'UiEditorForm', 'UiField', 'UiForm', 'UiLocalizedField', 'UiRecordPicker', 'UiState', 'UiSurface', 'UiTable', 'localizedText'])
     expect(publicUi.UI_CONTRACT_VERSION).toBe(1)
   })
 

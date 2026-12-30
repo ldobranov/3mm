@@ -43,7 +43,7 @@ export function updateLocalizedNavigationLabel<T extends NavigationItem>(
 
 export function normalizeAvailableLanguages(languages: unknown): string[] {
   const installed = Array.isArray(languages)
-    ? languages.filter((language): language is string => typeof language === 'string' && language.length > 0)
+    ? languages.filter((language): language is string => typeof language === 'string' && /^[a-z]{2,3}(?:-[A-Z]{2})?$/.test(language))
     : []
   return Array.from(new Set(['en', ...installed]))
 }

@@ -15,9 +15,9 @@ export async function readAvailableLanguages(): Promise<string[]> {
   return normalizeAvailableLanguages(response.data.languages)
 }
 
-export async function readFrontendTranslations(languageCode: string): Promise<Translations> {
+export async function readLanguageCatalog(languageCode: string): Promise<{ frontend: Translations; extensions: Translations }> {
   const response = await http.get(`/api/translations/${encodeURIComponent(languageCode)}`)
-  return response.data.frontend || {}
+  return { frontend: response.data.frontend || {}, extensions: response.data.extensions || {} }
 }
 
 export async function readLanguageSettings(languageCode: string): Promise<LanguageSetting[]> {

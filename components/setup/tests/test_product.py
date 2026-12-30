@@ -25,7 +25,7 @@ def test_alternate_brand_renders_text_and_safe_script_data_without_setup_effects
     product.update(name='Example', display_name='Example console')
     product['setup']['page_title'] = 'Example </title><script>alert(1)</script>'
     product['setup']['header'] = hostile
-    product['setup']['labels']['bg']['title'] = hostile
+    product['setup']['labels']['de'] = {'title': hostile}
     path = tmp_path/'product.json'
     path.write_text(json.dumps(product), encoding='utf-8')
     network, store = MockNetworkAdapter(), MemoryProvisioningStore()
@@ -39,7 +39,7 @@ def test_alternate_brand_renders_text_and_safe_script_data_without_setup_effects
         assert '<img src=x>' not in response.text
         embedded = re.search(r'const productLabels = (.+);', response.text).group(1)
         assert '<' not in embedded and '&' not in embedded
-        assert json.loads(embedded)['bg']['title'] == hostile
+        assert json.loads(embedded)['de']['title'] == hostile
         assert client.get('/ready').json() == {'status': 'ready'}
         assert network.calls == [] and store.load() is None
 

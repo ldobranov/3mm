@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import HardwareProfilesPanel from './HardwareProfilesPanel.vue'
 import type { HardwareProviderTemplate } from '@/utils/hardware-profiles'
 import { i18n } from '@/utils/i18n'
+import * as languageApi from '@/utils/language-api'
 import english from '@/locales/en.json'
 import bulgarian from '../../../modules/language-bg/language-extension.json'
 const { inspect, mutate, upload, prepare, ids } = vi.hoisted(() => ({ inspect: vi.fn(), mutate: vi.fn(), upload: vi.fn(), prepare: vi.fn(), ids: vi.fn() }))
@@ -133,8 +134,7 @@ describe('reviewed hardware provider installation', () => {
   it('delivers matching BG keys without granting or executing anything on a language switch', async () => {
     expect(Object.keys(bulgarian.frontend.hardwareProfiles).sort()).toEqual(Object.keys(english.hardwareProfiles).sort())
     const wrapper = panel(); await flushPromises()
-    i18n.addTranslations('bg', bulgarian.frontend)
-    const loader = vi.spyOn(i18n, 'loadTranslations').mockResolvedValue(undefined)
+    const loader = vi.spyOn(languageApi, 'readLanguageCatalog').mockResolvedValue({ frontend: bulgarian.frontend, extensions: {} })
     await i18n.setLanguage('bg', false); await flushPromises()
     expect(wrapper.text()).toContain('Хардуерни доставчици')
     expect(mutate).not.toHaveBeenCalled(); expect(upload).not.toHaveBeenCalled()

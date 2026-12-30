@@ -13,7 +13,7 @@ import { browserDiagnosticSnapshot, clearBrowserDiagnostics } from './diagnostic
 vi.mock('./runtime-config', () => ({ getBackendUrl: vi.fn(async () => 'https://api.test') }))
 vi.mock('./kiosk-session', () => ({ getKioskTokenFor: vi.fn(async () => 'kiosk-secret') }))
 vi.mock('./auth', () => ({ getToken: vi.fn(() => 'core-secret') }))
-vi.mock('./language-api', () => ({ readFrontendTranslations: vi.fn(async () => ({})), saveCurrentUserLanguage: vi.fn() }))
+vi.mock('./language-api', () => ({ readLanguageCatalog: vi.fn(async () => ({ frontend: {}, extensions: {} })), saveCurrentUserLanguage: vi.fn() }))
 const pkg: CompiledUiPackage = { module_id: 'org.example.neutral', version: '1.0.0', name: 'Neutral',
   source_sha256: 'a'.repeat(64), styles: [], entrypoints: [] }
 const entry = (audience: publicHost.ApplicationAudience = 'operator'): CompiledUiEntrypoint => ({
@@ -308,7 +308,7 @@ describe('public module-bound application host', () => {
     const child = defineComponent({ props: { locale: String }, setup(props) {
       mounted++
       captured = publicHost.useApplicationHost()
-      expect(captured.presentation.getInfo()).toEqual({ locale: 'bg-BG' })
+      expect(captured.presentation.getInfo()).toEqual({ locale: 'bg-BG', availableLanguages: ['en'] })
       captured.presentation.subscribe(updates)
       const draft = ref(''), error = ref('invalid')
       return () => h('form', [h('input', { value: draft.value, onInput: (e: Event) => { draft.value = (e.target as HTMLInputElement).value } }),
@@ -322,7 +322,7 @@ describe('public module-bound application host', () => {
     expect(wrapper.find('input').element.value).toBe('unsaved draft')
     expect(wrapper.find('p').text()).toBe('invalid')
     expect(mounted).toBe(1)
-    expect(updates).toHaveBeenCalledExactlyOnceWith({ locale: 'de' })
+    expect(updates).toHaveBeenCalledExactlyOnceWith({ locale: 'de', availableLanguages: ['en'] })
     expect(Object.isFrozen(updates.mock.calls[0][0])).toBe(true)
     wrapper.unmount()
     await i18n.setLanguage('bg', false)
@@ -338,7 +338,7 @@ describe('public module-bound application host', () => {
     expect(listener).not.toHaveBeenCalled()
     expect(host.presentation.getInfo().locale).toBe('bg')
     expect((await host.getInfo()).features.presentation_version).toBe(1)
-    expect(Object.keys(host.presentation)).toEqual(['version', 'getInfo', 'subscribe'])
+    expect(Object.keys(host.presentation)).toEqual(['version', 'getInfo', 'translate', 'subscribe'])
     dispose()
   })
 })

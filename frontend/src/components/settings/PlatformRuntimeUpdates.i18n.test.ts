@@ -7,7 +7,7 @@ vi.mock('@/utils/dynamic-http', () => ({ default: http }))
 vi.mock('@/utils/language-api', async () => {
   const pack = (await import('../../../../modules/language-bg/language-extension.json')).default
   return { readAvailableLanguages: async () => ['en', 'bg'],
-    readFrontendTranslations: async (code: string) => code === pack.code ? pack.frontend : {},
+    readLanguageCatalog: async (code: string) => ({ frontend: code === pack.code ? pack.frontend : {}, extensions: {} }),
     saveCurrentUserLanguage: vi.fn() }
 })
 import { i18n } from '@/utils/i18n'

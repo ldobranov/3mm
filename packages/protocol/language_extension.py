@@ -1,5 +1,5 @@
 """Data-only language extension delivered inside a manifest-v2 package."""
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from packages.protocol.module_manifest import MODULE_ID_PATTERN, SEMVER_PATTERN
 
@@ -15,8 +15,10 @@ class LanguageExtensionV1(BaseModel):
     direction: Literal["ltr", "rtl"] = "ltr"
     frontend: dict = Field(default_factory=dict)
     backend: dict = Field(default_factory=dict)
+    # Public text only, addressed by the installed application's full module ID.
+    extensions: dict[Annotated[str, Field(pattern=MODULE_ID_PATTERN, max_length=160)], dict] = Field(default_factory=dict)
 
-    @field_validator("frontend", "backend")
+    @field_validator("frontend", "backend", "extensions")
     @classmethod
     def bounded_text_tree(cls, value):
         count = 0

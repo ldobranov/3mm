@@ -7,7 +7,7 @@ vi.mock('@/utils/kiosk-session',()=>({beginKioskClaim:api.claim,recoverKioskClai
 vi.mock('@/utils/compiled-ui',()=>({getCompiledUiCatalog:api.catalog}))
 vi.mock('@/router',()=>({reloadCompiledUiRoutes:api.routes}))
 vi.mock('vue-router',()=>({useRouter:()=>({replace:api.replace})}))
-vi.mock('@/utils/i18n',()=>({useI18n:()=>({currentLanguage:ref('en')})}))
+vi.mock('@/utils/i18n', () => ({ useI18n: () => ({ currentLanguage: ref('en'), t: (_key: string, fallback: string) => fallback }) }))
 const module='org.example.kiosk',identity={module,artifact:'a'.repeat(64),build:'b'.repeat(64)}
 let wrapper:ReturnType<typeof mount>|undefined
 beforeEach(()=>{

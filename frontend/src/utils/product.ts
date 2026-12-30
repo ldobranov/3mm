@@ -9,7 +9,7 @@ export interface ProductMetadata {
   description: string
   default_logo_url: string
   favicon_url: string
-  setup: { page_title: string; header: string; labels: Record<'en' | 'bg', SetupLabels> }
+  setup: { page_title: string; header: string; labels: { en: SetupLabels } }
 }
 
 // Neutral fallback keeps presentation usable; it never changes host identities.
@@ -21,9 +21,6 @@ const fallback: ProductMetadata = {
     en: { title: 'Set up this device', wifi: 'Manage a Wi-Fi connection',
       networkHelp: 'Keeping the connection leaves it under operating-system control.',
       success: 'Setup saved. Reopen the application at the current device address.' },
-    bg: { title: 'Настройка на устройството', wifi: 'Управление на Wi-Fi връзка',
-      networkHelp: 'Запазената връзка остава под управлението на операционната система.',
-      success: 'Настройката е запазена. Отвори приложението на текущия адрес на устройството.' },
   } },
 }
 
@@ -52,8 +49,8 @@ export function parseProductMetadata(value: unknown): ProductMetadata {
   try {
     const raw = object(value), setup = object(raw.setup), labels = object(setup.labels)
     if (raw.schema_version !== 1) throw new Error('Unsupported product metadata')
-    const localized = (locale: 'en' | 'bg'): SetupLabels => {
-      const row = object(labels[locale])
+    const localized = (): SetupLabels => {
+      const row = object(labels.en)
       return { title: text(row.title), wifi: text(row.wifi),
         networkHelp: text(row.networkHelp), success: text(row.success) }
     }
@@ -61,7 +58,7 @@ export function parseProductMetadata(value: unknown): ProductMetadata {
       welcome_message: text(raw.welcome_message), description: text(raw.description, 2048),
       default_logo_url: asset(raw.default_logo_url, true), favicon_url: asset(raw.favicon_url),
       setup: { page_title: text(setup.page_title, 256), header: text(setup.header, 256),
-        labels: { en: localized('en'), bg: localized('bg') } } }
+        labels: { en: localized() } } }
   } catch {
     return JSON.parse(JSON.stringify(fallback)) as ProductMetadata
   }

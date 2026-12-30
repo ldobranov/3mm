@@ -374,7 +374,7 @@ export default defineComponent({
     const formatDate = (dateString?: string) => {
       if (!dateString) return t('users.unknownDate', 'Unknown');
       const date = new Date(dateString);
-      return date.toLocaleDateString(currentLanguage.value === 'bg' ? 'bg-BG' : 'en-US');
+      return date.toLocaleDateString(currentLanguage.value);
     };
 
     const getRoleBadgeClass = (role: string) => {

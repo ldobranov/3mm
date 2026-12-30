@@ -15,12 +15,6 @@
         "wifi": "Let 3mm manage a Wi-Fi connection",
         "networkHelp": "Keeping the connection does not give 3mm control of it. Local operation is available for Standalone.",
         "success": "Setup saved. Reopen Mega Monitor at the device’s current address."
-      },
-      "bg": {
-        "title": "Настройка на това 3mm устройство",
-        "wifi": "3mm да управлява Wi-Fi връзката",
-        "networkHelp": "Запазването на връзката не дава контрол на 3mm върху нея. Локална работа е възможна за Standalone.",
-        "success": "Настройката е запазена. Отвори Mega Monitor на текущия адрес на устройството."
       }
     }
   }

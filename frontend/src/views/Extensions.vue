@@ -242,15 +242,13 @@
       <div class="modal-body ui-stack">
         <p>{{ t('extensions.configureApplicationHelp', 'Choose the resources this application should use. The selection is preserved across updates; access still needs approval.') }}</p>
         <p v-if="configurationTarget?.missingDeviceKeys.length" class="ui-help">
-          {{ currentLanguage.startsWith('bg') ? 'Запази устройството преди прегледа на правата. Приложението няма да стартира.' : 'Save the device selection before reviewing access. This does not start the application.' }}
+          {{ versionLabel('saveDeviceHelp') }}
         </p>
         <p v-else-if="configurationTarget && needsPackagePreparation(configurationTarget.extension, configurationTarget.sha256)" class="ui-help">
           {{ versionLabel('reviewFirst') }}
         </p>
         <p v-else-if="configurationNeedsPreparation" class="ui-help">
-          {{ configurationRequiresStop ? versionLabel('stopFirst') : currentLanguage.startsWith('bg')
-            ? 'Запази избраните ресурси преди новия преглед на достъпа. Приложението няма да стартира.'
-            : 'Save the resource selection before a fresh access review. This does not start the application.' }}
+          {{ configurationRequiresStop ? versionLabel('stopFirst') : versionLabel('saveResourcesHelp') }}
         </p>
         <div v-for="(field, index) in configurationFields" :key="field.key" class="ui-field configuration-field">
           <label :for="`application-config-${field.key}`">{{ field.label }}</label>
@@ -278,7 +276,7 @@
         </div>
         <div v-if="configurationError" class="error-message" role="alert">{{ configurationError }}</div>
         <p v-if="configurationNeedsRefresh" class="ui-help">
-          {{ currentLanguage.startsWith('bg') ? 'Затвори и отвори настройките отново, за да прочетеш текущото състояние. Подготовката няма да се повтори автоматично.' : 'Close and reopen configuration to read the current state. Preparation is not repeated automatically.' }}
+          {{ versionLabel('reopen') }}
         </p>
       </div>
       <template #actions>
@@ -289,11 +287,11 @@
           {{ configurationSaving
             ? versionLabel('working')
             : configurationTarget?.missingDeviceKeys.length
-              ? (currentLanguage.startsWith('bg') ? 'Запази устройството' : 'Save device selection')
+              ? (versionLabel('saveDevice'))
             : configurationTarget && needsPackagePreparation(configurationTarget.extension, configurationTarget.sha256)
               ? versionLabel('prepare')
             : configurationNeedsPreparation
-              ? (currentLanguage.startsWith('bg') ? 'Запази избраните ресурси' : 'Save resource selection')
+              ? (versionLabel('saveResources'))
               : t('extensions.installApplication', 'Install and activate') }}
         </UiButton>
       </template>
@@ -357,6 +355,7 @@ import AgentModulesInventory from '@/components/AgentModulesInventory.vue';
 import { interruptedLifecycleStatuses, useRecoveryLabels } from '@/components/extensions/recovery-labels';
 import { ref, onMounted, watch, computed } from 'vue';
 import http from '@/utils/dynamic-http';
+import english from '@/locales/en.json';
 import { useI18n, i18n } from '@/utils/i18n';
 import { useSettingsStore } from '@/stores/settings';
 import { useThemeStore } from '@/stores/theme';
@@ -596,17 +595,8 @@ const extensionStatusLabel = (extension: Extension): string =>
 const applicationPackageSha = (extension: Extension, version: string): string | null =>
   extension.package_sha256_by_version?.[version] || null;
 
-const versionLabel = (key: 'prepare' | 'working' | 'stopFirst' | 'reviewFirst'): string => {
-  const labels = currentLanguage.value.startsWith('bg') ? {
-    prepare: 'Подготви версията', working: 'Обработване…',
-    stopFirst: 'Изключи текущата версия, преди да подготвиш избрания пакет. Данните се запазват.',
-    reviewFirst: 'Подготовката запазва данните и не стартира код. Прегледай и одобри достъпа на новия пакет преди активиране.',
-  } : {
-    prepare: 'Prepare version', working: 'Working…',
-    stopFirst: 'Turn off the current version before preparing the selected package. Its data is preserved.',
-    reviewFirst: 'Preparation preserves data and runs no code. Review and approve the new package’s access before activation.',
-  };
-  return labels[key];
+const versionLabel = (key: keyof typeof english.packageVersion): string => {
+  return t(`packageVersion.${key}`, english.packageVersion[key]);
 };
 
 const needsPackagePreparation = (extension: Extension, sha256 = applicationPackageSha(
@@ -995,7 +985,7 @@ const toggleExtension = async (extension: Extension, event: Event) => {
       return;
     } else if (extension.source === 'language') {
       await http.post(`/api/v1/modules/languages/packages/${extension.package_sha256}/${isEnabled ? 'enable' : 'disable'}`);
-      await i18n.refreshLanguages();
+      await i18n.refreshLanguages(true);
       window.dispatchEvent(new Event('menu-refresh'));
       await loadExtensions();
       return;
@@ -1114,7 +1104,7 @@ const confirmDeleteExtension = async () => {
       );
     } else if (extensionToDelete.value.source === 'language') {
       await http.delete(`/api/v1/modules/languages/packages/${extensionToDelete.value.package_sha256}`);
-      await i18n.refreshLanguages();
+      await i18n.refreshLanguages(true);
       window.dispatchEvent(new Event('menu-refresh'));
     } else if (extensionToDelete.value.source === 'theme') {
       await http.delete(`/api/v1/modules/themes/packages/${extensionToDelete.value.package_sha256}`);

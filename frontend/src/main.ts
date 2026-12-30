@@ -11,7 +11,7 @@ import { captureKioskLink } from '@/utils/kiosk-session';
 captureKioskLink();
 
 import { initAuthLifecycle } from '@/utils/auth';
-import { initializeI18n } from '@/utils/i18n';
+import { initializeI18n, watchLanguagePackages } from '@/utils/i18n';
 import { createRouterWithDynamicRoutes } from '@/router';
 
 async function bootstrap() {
@@ -22,6 +22,7 @@ async function bootstrap() {
   app.use(pinia);
 
   // Initialize i18n system FIRST (before router) to ensure language is set early
+  watchLanguagePackages();
   await initializeI18n();
 
   const router = await createRouterWithDynamicRoutes();

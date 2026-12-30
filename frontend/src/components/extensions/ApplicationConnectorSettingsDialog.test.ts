@@ -13,7 +13,8 @@ vi.mock('./connector-settings', async importOriginal => ({
 vi.mock('@/utils/i18n', async () => {
   const { ref } = await import('vue')
   const currentLanguage = ref('en')
-  return { useI18n: () => ({ currentLanguage }) }
+  const { movedLanguageLabel } = await import('@/test-utils/language-messages')
+  return { useI18n: () => ({ currentLanguage, t: (key: string, fallback: string) => movedLanguageLabel(key, fallback, currentLanguage.value) }) }
 })
 const wrappers: ReturnType<typeof mount>[] = []
 const nativeMethods = ['showModal', 'close'].map(name => ({ name, descriptor: Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name) }))

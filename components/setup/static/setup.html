@@ -43,7 +43,7 @@
   <body>
     <header>__PRODUCT_HEADER__</header>
     <main>
-      <select id="language" aria-label="Language"><option value="en">English</option><option value="bg">Български</option></select>
+      <select id="language" aria-label="Language"><option value="en">English</option></select>
       <h1 data-text="title">Set up this device</h1>
       <p class="intro" data-text="intro">Choose a role and how this device connects.</p>
       <form id="setup-form" hidden>
@@ -81,12 +81,18 @@
       const form = $('#setup-form'), status = $('#status');
       const field = (name) => form.elements.namedItem(name);
       let caps = null, saved = {}, busy = false;
-      let language = navigator.language.startsWith('bg') ? 'bg' : 'en';
+      let language = 'en';
       const messages = {
         en: {title:'Set up this device',intro:'Choose a role and how this device connects.',role:'Device role',device:'Device name',locale:'Device locale',hub:'Hub address',network:'Network choice',preserve:'Keep the operating system’s connection',wifi:'Manage a Wi-Fi connection',local:'Local operation without a network',networkHelp:'Keeping the connection leaves it under operating-system control.',adapter:'Wi-Fi adapter',scan:'Find networks',ssid:'Network name',passphrase:'Wi-Fi password (WPA/WPA2 Personal)',adminHelp:'Create the first administrator. If one already exists, enter that administrator’s current credentials. Existing passwords are preserved.',admin:'Administrator username',email:'Administrator email',password:'Administrator password',apply:'Save setup',finish:'Close recovery without changing settings',host:'Managed Wi-Fi is unavailable. Existing host networking can be preserved.',managed:'A managed Wi-Fi adapter is available. Wi-Fi changes may briefly interrupt this page.',recovery:'Network recovery: the saved role, device identity and administrator are fixed. Local services remain running.',pending:'A previous attempt needs reconciliation. Reconnect and use Close recovery to check its outcome.',node:'Node connects to a Hub. Saving its address does not pair or approve this device.',standalone:'Standalone runs Core and local workloads. It can also work without a network.',hubRole:'Hub runs Core and accepts approved Nodes.',applying:'Applying and checking setup…',success:'Setup saved. Reopen the application at the current device address.',awaiting:'Node settings saved. Hub enrollment is awaiting pairing and approval.',closed:'Recovery closed. Saved settings are preserved.',interrupted:'Connection interrupted. The result is unconfirmed. Reconnect and check setup before retrying.',unavailable:'Setup is not active on this device.',invalid:'Setup was rejected. Check the fields, administrator credentials and selected adapter.',completeAction:'Finish setup',complete:'Setup is saved. Finish setup to activate the selected services.',failed:'Setup could not finish. The previous configuration is retained until the attempt is resolved.',readonly:'Local status only. Changes are disabled.',noNetworks:'No networks found. Enter the name manually.'},
-        bg: {title:'Настройка на устройството',intro:'Избери роля и начин на свързване.',role:'Роля на устройството',device:'Име на устройството',locale:'Език на устройството',hub:'Адрес на Hub',network:'Мрежова връзка',preserve:'Запази връзката на операционната система',wifi:'Управление на Wi-Fi връзка',local:'Локална работа без мрежа',networkHelp:'Запазената връзка остава под управлението на операционната система.',adapter:'Wi-Fi адаптер',scan:'Намери мрежи',ssid:'Име на мрежата',passphrase:'Wi-Fi парола (WPA/WPA2 Personal)',adminHelp:'Създай първия администратор. Ако вече има такъв, въведи неговите текущи данни. Съществуващите пароли се запазват.',admin:'Потребителско име на администратора',email:'Имейл на администратора',password:'Парола на администратора',apply:'Запази настройката',finish:'Затвори възстановяването без промени',host:'Управляван Wi-Fi не е наличен. Може да се запази мрежовата връзка на системата.',managed:'Има наличен Wi-Fi адаптер. Промяната на връзката може временно да прекъсне тази страница.',recovery:'Възстановяване на мрежата: ролята, идентичността и администраторът са запазени. Локалните услуги продължават да работят.',pending:'Предишен опит изисква проверка. Свържи се отново и използвай затварянето на възстановяването, за да се провери резултатът.',node:'Node се свързва с Hub. Запазването на адреса не сдвоява и не одобрява устройството.',standalone:'Standalone изпълнява Core и локалните задачи. Може да работи и без мрежа.',hubRole:'Hub изпълнява Core и приема одобрени Nodes.',applying:'Настройката се прилага и проверява…',success:'Настройката е запазена. Отвори приложението на текущия адрес на устройството.',awaiting:'Настройката на Node е запазена. Очаква се сдвояване и одобрение от Hub.',closed:'Възстановяването е затворено. Записаните настройки са запазени.',interrupted:'Връзката прекъсна. Резултатът не е потвърден. Свържи се отново и провери настройката преди нов опит.',unavailable:'Режимът за настройка не е активен на това устройство.',invalid:'Настройката е отхвърлена. Провери полетата, данните на администратора и адаптера.',completeAction:'Завърши настройката',complete:'Настройката е запазена. Завърши, за да се активират избраните услуги.',failed:'Настройката не завърши. Предишната конфигурация се запазва до изясняване на резултата.',readonly:'Само локален статус. Промените са изключени.',noNetworks:'Няма намерени мрежи. Въведи името ръчно.'}
       };
-      for (const locale of ['en', 'bg']) Object.assign(messages[locale], productLabels[locale]);
+      Object.assign(messages.en, { waitingLogin: 'Setup saved. Waiting for the sign-in page…',
+        loginUnavailable: 'Sign-in is not ready yet. Do not repeat Setup.', checkAgain: 'Check again' }, productLabels.en);
+      for (const [locale, labels] of Object.entries(productLabels)) {
+        if (locale === 'en') continue;
+        messages[locale] = { ...messages.en, ...labels };
+        $('#language').add(new Option(locale, locale));
+      }
+      $('#language').hidden = Object.keys(messages).length < 2;
       const text = (key) => messages[language][key];
       function show(key, error=false) { status.textContent=text(key); status.dataset.error=String(error); }
       function translate() {
@@ -146,7 +152,7 @@
       async function openLoginWhenReady() {
         const login=new URL('/user/login', location.href); login.port='';
         const check=$('#check-login'); check.hidden=true;
-        status.textContent=language==='bg'?'Настройката е запазена. Изчакване на страницата за вход…':'Setup saved. Waiting for the sign-in page…';
+        status.textContent=text('waitingLogin');
         const deadline=Date.now()+300000;
         while(Date.now()<deadline) {
           try {
@@ -156,8 +162,8 @@
           } catch(_) { /* The two services do not own the port at the same time. */ }
           await new Promise(resolve=>setTimeout(resolve,1500));
         }
-        status.textContent=language==='bg'?'Входът още не е готов. Не повтаряй настройката.':'Sign-in is not ready yet. Do not repeat Setup.';
-        check.textContent=language==='bg'?'Провери отново':'Check again'; check.hidden=false;
+        status.textContent=text('loginUnavailable');
+        check.textContent=text('checkAgain'); check.hidden=false;
       }
       $('#check-login').addEventListener('click',openLoginWhenReady);
       async function submit(path, values) {

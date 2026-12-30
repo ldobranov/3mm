@@ -5,7 +5,11 @@ import Dialog from './ApplicationKioskDialog.vue'
 import {KioskError} from '@/utils/kiosk-api'
 const api=vi.hoisted(()=>({send:vi.fn()}))
 vi.mock('@/utils/kiosk-api',async original=>({...await original<typeof import('@/utils/kiosk-api')>(),kioskRequest:api.send}))
-vi.mock('@/utils/i18n',()=>({useI18n:()=>({currentLanguage:language})}))
+vi.mock('@/utils/i18n', async () => {
+  const { movedLanguageLabel } = await import('@/test-utils/language-messages')
+  return { useI18n: () => ({ currentLanguage: language,
+    t: (key: string, fallback: string) => movedLanguageLabel(key, fallback, language.value) }) }
+})
 const language=ref('en'),module='org.example.terminal',key='threeMmKioskEnrollmentV1:'+module
 const mounted:ReturnType<typeof mount>[]=[]
 const native=['showModal','close'].map(name=>({name,descriptor:Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype,name)}))

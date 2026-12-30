@@ -62,14 +62,14 @@ describe('application compiled routes', () => {
       const component = await (route.component as () => Promise<ReturnType<typeof defineComponent>>)()
       const wrapper = mount(component)
       expect(wrapper.find('span').text()).toBe('bg-BG')
-      expect(host.presentation.getInfo()).toEqual({ locale: 'bg-BG' })
+      expect(host.presentation.getInfo()).toEqual({ locale: 'bg-BG', availableLanguages: ['en'] })
       expect(Object.keys(host).sort()).toEqual(['access', 'administration', 'delegations', 'files', 'getInfo', 'invoke', 'packageReview', 'presentation', 'sessions'])
       expect(Object.keys(host.packageReview!)).toEqual(['link'])
       expect(loader).toHaveBeenCalledWith(pkg, pkg.entrypoints[0])
       locale.value = 'en'
       await nextTick()
       expect(wrapper.find('span').text()).toBe('en')
-      expect(changed).toHaveBeenCalledExactlyOnceWith({ locale: 'en' })
+      expect(changed).toHaveBeenCalledExactlyOnceWith({ locale: 'en', availableLanguages: ['en'] })
       wrapper.unmount()
       locale.value = 'bg'
       expect(changed).toHaveBeenCalledOnce()

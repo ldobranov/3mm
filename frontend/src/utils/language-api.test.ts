@@ -9,7 +9,7 @@ vi.mock('@/utils/dynamic-http', () => ({ default: http }))
 
 import {
   readAvailableLanguages,
-  readFrontendTranslations,
+  readLanguageCatalog,
   readLanguageSettings,
   saveCurrentUserLanguage
 } from './language-api'
@@ -18,7 +18,7 @@ describe('language API', () => {
   beforeEach(() => vi.clearAllMocks())
 
   it('returns only normalized installed languages', async () => {
-    http.get.mockResolvedValue({ data: { languages: ['en', 'bg', 'bg', null] } })
+    http.get.mockResolvedValue({ data: { languages: ['bg', 'en', 'bg', null, 'invalid', '  '] } })
 
     await expect(readAvailableLanguages()).resolves.toEqual(['en', 'bg'])
     expect(http.get).toHaveBeenCalledWith('/language/available')
@@ -29,7 +29,7 @@ describe('language API', () => {
       .mockResolvedValueOnce({ data: { frontend: { menu: { login: 'Login' } } } })
       .mockResolvedValueOnce({ data: { items: [{ key: 'site_name', value: 'Name', language_code: null }] } })
 
-    await expect(readFrontendTranslations('en')).resolves.toEqual({ menu: { login: 'Login' } })
+    await expect(readLanguageCatalog('en')).resolves.toEqual({ frontend: { menu: { login: 'Login' } }, extensions: {} })
     await expect(readLanguageSettings('en')).resolves.toEqual([
       { key: 'site_name', value: 'Name', language_code: undefined }
     ])

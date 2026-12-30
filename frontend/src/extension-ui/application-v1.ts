@@ -231,12 +231,16 @@ export interface ApplicationHostInfo {
 }
 export interface ApplicationPresentationInfo {
   readonly locale: string
+  /** English first, followed by enabled and validated language packs. */
+  readonly availableLanguages: readonly string[]
 }
 export interface ApplicationPresentation {
   readonly version: 1
   /** Effective Core locale, available synchronously before the application mounts. */
   getInfo(): ApplicationPresentationInfo
-  /** Future locale changes. Read getInfo() for the initial value; unsubscribe on disposal. */
+  /** Read an application-scoped message as plain text with a required English fallback. */
+  translate(key: string, english: string): string
+  /** Locale, language list or active catalogue changes. Unsubscribe on disposal. */
   subscribe(listener: (info: ApplicationPresentationInfo) => void): () => void
 }
 export interface ApplicationPackageProposal {

@@ -13,6 +13,8 @@ export function createPreview(info: ApplicationHostInfo) {
   ]
   let scenario = 'normal', locale = 'en', saved = { text: 'Sample note', revision: 0 }
   const receipts = new Map<string, { payload: string; result: typeof saved }>()
+  const availableLanguages = Object.freeze(['en', 'bg'])
+  const presentationInfo = () => Object.freeze({ locale, availableLanguages })
   const listeners = new Set<(info: ApplicationPresentationInfo) => void>()
   const denied = () => { throw new ApplicationHostError('access_denied') }
   const operationAllowed = (id: string) => info.operations.some(op => op.operation_id === id)
@@ -23,7 +25,8 @@ export function createPreview(info: ApplicationHostInfo) {
     get delegations(): never { throw new ApplicationHostError('unavailable') },
     get administration(): never { throw new ApplicationHostError('unavailable') },
     get files(): never { throw new ApplicationHostError('unavailable') },
-    presentation: { version: 1 as const, getInfo: () => ({ locale }),
+    presentation: { version: 1 as const, getInfo: presentationInfo,
+      translate: (_key, english) => english,
       subscribe(listener: (value: ApplicationPresentationInfo) => void) { listeners.add(listener); return () => { listeners.delete(listener) } } },
     async getInfo() { return { ...info, operations: info.operations.filter(op => operationAllowed(op.operation_id)) } },
     async invoke(id: string, payload: ApplicationPayload, options?: { readonly idempotencyKey?: string }): Promise<ApplicationPayload> {
@@ -63,8 +66,8 @@ export function createPreview(info: ApplicationHostInfo) {
     },
     reset() { scenario = 'normal'; saved = { text: 'Sample note', revision: 0 }; receipts.clear() },
     setLocale(value: string) {
-      if (!['en', 'bg'].includes(value)) throw new Error('Unsupported preview locale')
-      locale = value; listeners.forEach(listener => listener({ locale }))
+      if (!availableLanguages.includes(value)) throw new Error('Unsupported preview locale')
+      locale = value; listeners.forEach(listener => listener(presentationInfo()))
     },
     dispose() { listeners.clear() },
   }

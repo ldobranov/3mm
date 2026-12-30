@@ -6,7 +6,11 @@ import type {CompiledUiPackage} from './compiled-ui'
 import {kioskState} from './kiosk-session'
 const api=vi.hoisted(()=>({renew:vi.fn(),identity:vi.fn(),replace:vi.fn()}))
 vi.mock('./kiosk-session',async()=>({getKioskTokenFor:api.renew,kioskIdentity:api.identity,kioskState:(await import('vue')).ref('ready')}))
-vi.mock('./i18n',()=>({useI18n:()=>({currentLanguage:language})}))
+vi.mock('./i18n', async () => {
+  const { movedLanguageLabel } = await import('@/test-utils/language-messages')
+  return { useI18n: () => ({ currentLanguage: language,
+    t: (key: string, fallback: string) => movedLanguageLabel(key, fallback, language.value) }) }
+})
 vi.mock('vue-router',()=>({useRouter:()=>({replace:api.replace})}))
 const status=kioskState as import('vue').Ref<string>,language=ref('en'),pkg:CompiledUiPackage={module_id:'org.example.terminal',name:'Terminal',version:'1.0.0',source_sha256:'a'.repeat(64),built_ui_sha256:'b'.repeat(64),styles:[],entrypoints:[]}
 let wrapper:ReturnType<typeof mount>|undefined

@@ -1147,8 +1147,13 @@ const result = await host.invoke('register', { label }, { idempotencyKey: reques
 The operation methods are `getInfo()` and `invoke(operationId, payload, options)`.
 The host also exposes typed `sessions` and the administrator reads below.
 Its read-only `presentation.version === 1` provides a synchronous frozen
-`getInfo(): { locale: string }` and `subscribe(listener): unsubscribe` for future
-effective Core locale changes. Application roots also receive the same reactive
+`getInfo(): { locale: string; availableLanguages: readonly string[] }` and
+`subscribe(listener): unsubscribe` for changes to locale, languages or active
+catalogues. `translate(key, english)` looks up plain text under the host-bound
+module ID in the enabled language package, falling back per key to English.
+`@platform/ui/v1` exports `UiLocalizedField`, `LocalizedText` and `localizedText`
+for application-owned content. See [CAP22](EXTENSION_UI_V1.md#cap22).
+Application roots also receive the same reactive
 `locale` prop. Locale updates patch the mounted component without remounting;
 Core disposes remaining subscriptions and invalidates retained handles on unmount.
 The public feature advertisement includes `presentation_version: 1`. Theme tokens

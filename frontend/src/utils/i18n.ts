@@ -3,8 +3,10 @@
  */
 
 import { ref, computed } from 'vue'
-import { readAvailableLanguages, readFrontendTranslations, saveCurrentUserLanguage } from '@/utils/language-api'
+import { readAvailableLanguages, readLanguageCatalog, saveCurrentUserLanguage } from '@/utils/language-api'
 import coreEnglish from '@/locales/en.json'
+
+const packagesChanged = '3mm:language-packages-changed'
 
 interface Translations {
   [key: string]: any
@@ -16,6 +18,9 @@ class FrontendI18n {
   private available = ref<string[]>(['en'])
   private version = ref(0)
   private languageGeneration = 0
+  private discoveryGeneration = 0
+  private discovered = false
+  private applications = new Map<string, Translations>()
 
   constructor() {
     this.translations.set('en', coreEnglish)
@@ -35,45 +40,71 @@ class FrontendI18n {
     return result
   }
 
-  async refreshLanguages() {
-    this.available.value = await readAvailableLanguages()
-    if (!this.available.value.includes(this.currentLanguage.value)) {
-      await this.setLanguage('en', false)
-    } else if (this.currentLanguage.value !== 'en') {
-      await this.loadTranslations(this.currentLanguage.value)
+  async refreshLanguages(notifyOtherTabs = false) {
+    if (notifyOtherTabs) {
+      // Only signal invalidation. Other tabs read the validated list from Core.
+      try { localStorage.setItem(packagesChanged, String(Date.now())) } catch { /* Storage is optional. */ }
     }
-    this.version.value++
+    const discovery = ++this.discoveryGeneration
+    const languages = await readAvailableLanguages()
+    if (discovery !== this.discoveryGeneration) return
+    this.discovered = true
+    ++this.languageGeneration
+    this.available.value = languages
+    for (const code of this.translations.keys()) {
+      if (!languages.includes(code)) {
+        this.translations.delete(code)
+        this.applications.delete(code)
+      }
+    }
+    const current = this.currentLanguage.value
+    if (!languages.includes(current)) await this.setLanguage('en', false)
+    else if (current !== 'en') await this.setLanguage(current, false, true)
+    else this.version.value++
   }
 
-  async loadTranslations(languageCode: string) {
-    const content = languageCode === 'en' ? {} : await readFrontendTranslations(languageCode)
-    this.translations.set(languageCode, this.deepMerge(coreEnglish, content))
-    this.version.value++
+  private async catalog(code: string) {
+    const base = code.split('-')[0]
+    const codes = base !== code && base !== 'en' && this.isLanguageAvailable(base) ? [base, code] : [code]
+    const catalogs = await Promise.all(codes.map(readLanguageCatalog))
+    let frontend: Translations = coreEnglish, applications: Translations = {}
+    for (const catalog of catalogs) {
+      frontend = this.deepMerge(frontend, catalog.frontend)
+      applications = this.deepMerge(applications, catalog.extensions)
+    }
+    return { frontend, applications }
   }
 
-  // Add custom translations to a language (public method for components)
-  addTranslations(languageCode: string, translations: Translations) {
-    const currentTranslations = this.translations.get(languageCode) || {}
-    const merged = this.deepMerge(currentTranslations, translations)
-    this.translations.set(languageCode, merged)
-    this.version.value++
+  applicationText(moduleId: string, key: string, english: string): string {
+    void this.version.value
+    const catalog = this.applications.get(this.currentLanguage.value)?.[moduleId]
+    const message = this.getNestedValue(catalog, key)
+    return message?.trim() ? message : english
   }
 
-  async setLanguage(languageCode: string, persistPreference = true) {
+  async setLanguage(languageCode: string, persistPreference = true, reload = false) {
+    if (this.discovered && !this.isLanguageAvailable(languageCode)) languageCode = 'en'
     const generation = ++this.languageGeneration
-    if (languageCode === this.currentLanguage.value && this.translations.has(languageCode)) return
-    try {
-      await this.loadTranslations(languageCode)
-    } catch {
-      languageCode = 'en'
+    if (!reload && languageCode === this.currentLanguage.value && this.translations.has(languageCode)) return
+    if (languageCode !== 'en') {
+      try {
+        const catalog = await this.catalog(languageCode)
+        if (generation !== this.languageGeneration) return
+        this.translations.set(languageCode, catalog.frontend)
+        this.applications.set(languageCode, catalog.applications)
+      } catch {
+        if (generation !== this.languageGeneration) return
+        languageCode = 'en'
+      }
     }
-    if (generation !== this.languageGeneration) return
+    const changed = languageCode !== this.currentLanguage.value
     this.currentLanguage.value = languageCode
+    this.version.value++
     if (persistPreference) {
       localStorage.setItem('preferredLanguage', languageCode)
       try { await saveCurrentUserLanguage(languageCode) } catch { /* Local language remains usable. */ }
     }
-    if (generation === this.languageGeneration) {
+    if (changed && generation === this.languageGeneration) {
       window.dispatchEvent(new CustomEvent('language-changed', { detail: { language: languageCode } }))
     }
   }
@@ -97,7 +128,7 @@ class FrontendI18n {
   t(key: string, defaultValue?: string, params?: Record<string, string>): string {
     const translations = this.translations.get(this.currentLanguage.value) || {}
 
-    // Try nested access (both EN and BG use nested structure)
+    // Resolve each key independently.
     let translation = this.getNestedValue(translations, key)
 
     if (!translation) {
@@ -128,7 +159,7 @@ class FrontendI18n {
     let current = obj
 
     for (const k of keys) {
-      if (current && typeof current === 'object' && k in current) {
+      if (current && typeof current === 'object' && Object.prototype.hasOwnProperty.call(current, k)) {
         current = current[k]
       } else {
         return null
@@ -146,6 +177,17 @@ class FrontendI18n {
 
 // Create global instance
 export const i18n = new FrontendI18n()
+
+export function watchLanguagePackages() {
+  const refresh = (event: StorageEvent) => {
+    if (event.key !== packagesChanged) return
+    void i18n.refreshLanguages()
+      .then(() => window.dispatchEvent(new Event('menu-refresh')))
+      .catch(() => { /* Keep the last working presentation if Core is offline. */ })
+  }
+  window.addEventListener('storage', refresh)
+  return () => window.removeEventListener('storage', refresh)
+}
 
 // Helper function for components
 export const useI18n = () => {

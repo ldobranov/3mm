@@ -201,7 +201,7 @@ export const createInitialExtensionSpec = (): ExtensionSpec => ({
       meta: { requiresAuth: true }
     }
   ],
-  locales: { supported: ['en', 'bg'], default: 'en', directory: 'locales/' },
+  locales: { supported: ['en'], default: 'en', directory: 'locales/' },
   permissions: [],
   public_endpoints: [],
   dependencies: {},

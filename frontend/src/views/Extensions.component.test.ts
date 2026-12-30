@@ -30,11 +30,12 @@ vi.mock('vue-router', () => ({ useRouter: () => ({}) }))
 vi.mock('@/utils/i18n', async () => {
   const { ref } = await import('vue')
   const currentLanguage = ref('en')
+  const { movedLanguageLabel } = await import('@/test-utils/language-messages')
   return {
     useI18n: () => ({
       currentLanguage,
       t: (_key: string, fallback: string, params?: Record<string, string>) => {
-        let result = fallback
+        let result = movedLanguageLabel(_key, fallback, currentLanguage.value)
         for (const [key, value] of Object.entries(params || {})) {
           result = result.replace(`{${key}}`, value)
         }
